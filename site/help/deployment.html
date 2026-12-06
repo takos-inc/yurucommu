@@ -8,7 +8,17 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="yurucommu" />
     <meta property="og:locale" content="ja_JP" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#fcfcfb"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#111214"
+    />
     <meta property="og:title" content="デプロイ - yurucommu" />
     <meta property="og:description" content="yurucommuのビルドとデプロイ方法" />
     <meta
@@ -39,16 +49,24 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Noto+Sans+JP:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="../styles.css?v=9" />
+    <link rel="stylesheet" href="../tokens.css?v=3" />
+    <link rel="stylesheet" href="../styles.css?v=10" />
   </head>
   <body>
     <a class="skip" href="#main">本文へ移動</a>
     <header class="header">
       <div class="header-inner">
-        <a href="/" class="logo">yurucommu</a>
+        <a href="/" class="logo"
+          ><img
+            src="../favicon.svg"
+            width="24"
+            height="24"
+            alt=""
+          />yurucommu</a
+        >
         <div class="header-links">
           <a href="/help/" class="header-link active">Docs</a>
           <a href="/specs/" class="header-link">Specs</a>
@@ -62,6 +80,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <path
               d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"
@@ -229,6 +248,78 @@
           を動かしてから、本番の方法を選ぶのがおすすめです。
         </p>
 
+        <h2>対応版と導入先の確認</h2>
+        <div
+          class="docs-table-scroll"
+          role="region"
+          tabindex="0"
+          aria-label="表：対応版と導入先の確認"
+        >
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>区分</th>
+                <th>バージョン・構成</th>
+                <th>導入先と前提</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>現行公開版</td>
+                <td>
+                  <code>v2.5.2</code>（<code>deploy/takoform</code>・Host API v1
+                  / Provider <code>= 4.1.0</code> 固定）
+                </td>
+                <td>
+                  <a href="https://app.takosumi.com/">Takosumi</a> の v1
+                  対応接続先。トップページのインストール画面から開けます。
+                </td>
+              </tr>
+              <tr>
+                <td>現行公開版（セルフホスト）</td>
+                <td>
+                  <code>v2.5.2</code>（ルート <code>main.tf</code> または
+                  <code>wrangler.jsonc</code>）
+                </td>
+                <td>
+                  Cloudflare アカウントへ直接デプロイするセルフホスト構成です。
+                </td>
+              </tr>
+              <tr>
+                <td>Host API v2 候補版（準備中）</td>
+                <td>
+                  独立した Host API v2 向けモジュール候補（<a
+                    href="https://takoserver.com/"
+                    >Takoserver</a
+                  >
+                  2.0.0 向け）
+                </td>
+                <td>
+                  <strong>Takoform Provider 5 は未配布</strong>（Registry
+                  の現行配布は v1 専用 <code>4.1.0</code> まで）であり、<strong
+                    >Takosumi・Takoserver・Yurucommu
+                    の連携実機受入は未完了</strong
+                  >です。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          配布済みリリースは<a
+            href="https://github.com/tako0614/yurucommu/releases"
+            >GitHub Releases</a
+          >、Host API v2 の実行可能な <code>curl</code> 手順は<a
+            href="https://takoform.com/use/"
+            >Takoform Using v2</a
+          >、Edge Forms の仕様と <code>ObjectBucket 0.3.0</code> ガイドは<a
+            href="https://edge.forms.takoform.com/v2/use-host/"
+            >Edge Forms</a
+          >、管理サーバーの使い方は<a href="https://takosumi.com/docs/"
+            >Takosumi ドキュメント</a
+          >で確認できます。
+        </p>
+
         <h2>Takosumiなどの管理ホストに入れる</h2>
         <p>
           <code>deploy/takoform</code>
@@ -387,11 +478,12 @@ bun run check</code></pre>
           <a href="/" class="footer-link">ホーム</a>
           <a href="/help/" class="footer-link">Docs</a>
           <a href="/specs/" class="footer-link">Specs</a>
+          <a href="/ns/" class="footer-link">Vocabulary</a>
           <a href="https://github.com/tako0614/yurucommu" class="footer-link"
             >GitHub</a
           >
         </div>
-        <p class="footer-copy">&copy; 2026 yurucommu. AGPL-3.0-only.</p>
+        <p class="footer-copy">&copy; 2026 yurucommu</p>
       </div>
     </footer>
   </body>

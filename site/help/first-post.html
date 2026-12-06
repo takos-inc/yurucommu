@@ -8,7 +8,17 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="yurucommu" />
     <meta property="og:locale" content="ja_JP" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#fcfcfb"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#111214"
+    />
     <meta property="og:title" content="最初の投稿 - yurucommu" />
     <meta property="og:description" content="yurucommuで最初の投稿をする方法" />
     <meta
@@ -39,16 +49,24 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Noto+Sans+JP:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="../styles.css?v=9" />
+    <link rel="stylesheet" href="../tokens.css?v=3" />
+    <link rel="stylesheet" href="../styles.css?v=10" />
   </head>
   <body>
     <a class="skip" href="#main">本文へ移動</a>
     <header class="header">
       <div class="header-inner">
-        <a href="/" class="logo">yurucommu</a>
+        <a href="/" class="logo"
+          ><img
+            src="../favicon.svg"
+            width="24"
+            height="24"
+            alt=""
+          />yurucommu</a
+        >
         <div class="header-links">
           <a href="/help/" class="header-link active">Docs</a>
           <a href="/specs/" class="header-link">Specs</a>
@@ -62,6 +80,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <path
               d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"
@@ -279,11 +298,12 @@
           <a href="/" class="footer-link">ホーム</a>
           <a href="/help/" class="footer-link">Docs</a>
           <a href="/specs/" class="footer-link">Specs</a>
+          <a href="/ns/" class="footer-link">Vocabulary</a>
           <a href="https://github.com/tako0614/yurucommu" class="footer-link"
             >GitHub</a
           >
         </div>
-        <p class="footer-copy">&copy; 2026 yurucommu. AGPL-3.0-only.</p>
+        <p class="footer-copy">&copy; 2026 yurucommu</p>
       </div>
     </footer>
   </body>

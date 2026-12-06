@@ -1,4 +1,4 @@
-/* yurucommu docs — quiet-minimal dark (matches the landing) */
+/* yurucommu docs — warm paper light / calm charcoal dark (tokens.css) */
 
 *,
 *::before,
@@ -9,23 +9,16 @@
 }
 
 :root {
-  --bg: #0a0a0c;
-  --bg-2: #0e0e11;
-  --card: #121216;
-  --ink: #e9e9ec;
-  --dim: #8a8a92;
-  --faint: #8f8f9a;
-  --line: #1c1c21;
-  --line-2: #26262d;
-  --accent: #9aa6d6;
-  --accent-soft: rgba(154, 166, 214, 0.1);
-  --glass: rgba(10, 10, 12, 0.72);
-  --glass-strong: rgba(10, 10, 12, 0.94);
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --w: 1180px;
-  --header-h: 4rem;
+  --bg-2: var(--bg-subtle);
+  --card: var(--bg);
+  --dim: var(--ink-muted);
+  --faint: var(--ink-faint);
+  --line: var(--border);
+  --line-2: var(--border-strong);
+  --mono: var(--font-mono);
+  --w: 1120px;
+  --header-h: 4.5rem;
   --menu-h: 3rem;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* back-compat aliases for existing docs markup */
   --bg-primary: var(--bg);
@@ -34,20 +27,17 @@
   --text-primary: var(--ink);
   --text-secondary: var(--dim);
   --text-muted: var(--faint);
-  --border: var(--line);
 }
 
 html {
+  overflow-x: clip;
   scroll-behavior: smooth;
   scroll-padding-top: calc(var(--header-h) + 1rem);
 }
 
 body {
-  font-family:
-    "Noto Sans JP",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  overflow-x: clip;
+  font-family: var(--font-body);
   background: var(--bg);
   color: var(--ink);
   line-height: 1.85;
@@ -63,7 +53,7 @@ a {
 
 ::selection {
   background: var(--accent);
-  color: #0a0a0c;
+  color: var(--accent-ink);
 }
 
 /* ---- Header ---- */
@@ -72,8 +62,7 @@ a {
   inset: 0 0 auto 0;
   z-index: 100;
   height: var(--header-h);
-  background: var(--glass);
-  backdrop-filter: blur(12px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 
@@ -81,29 +70,43 @@ a {
   max-width: var(--w);
   height: 100%;
   margin: 0 auto;
-  padding: 0 1.75rem;
+  padding: 0 1.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 1rem;
 }
 
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.6rem;
+  min-height: 44px;
   font-weight: 700;
   font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+.logo img {
+  flex: none;
+  border-radius: 6px;
+  border: 1px solid var(--line);
 }
 
 .header-links {
   display: flex;
+  align-items: center;
   gap: 1.5rem;
 }
 
 .header-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--dim);
-  font-size: 0.85rem;
-  transition: color 0.2s;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  transition: color var(--dur-short) var(--ease-out);
 }
 
 .header-link:hover,
@@ -111,37 +114,58 @@ a {
   color: var(--ink);
 }
 
+.header-link.active {
+  font-weight: 700;
+}
+
 .header-cta {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  color: var(--ink);
-  font-size: 0.85rem;
-  border-bottom: 1px solid var(--line-2);
-  padding-bottom: 2px;
-  transition: border-color 0.2s;
+  min-height: 44px;
+  color: var(--dim);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  transition: color var(--dur-short) var(--ease-out);
 }
 
 .header-cta:hover {
-  border-color: var(--accent);
+  color: var(--ink);
 }
 
-/* ---- Buttons (landing leftovers, kept minimal) ---- */
+.logo:focus-visible,
+.header-link:focus-visible,
+.header-cta:focus-visible,
+.footer-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* ---- Buttons ---- */
 .btn-primary,
 .btn-secondary {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.85rem 1.5rem;
-  border-radius: 9999px;
+  min-height: 44px;
+  padding: 0.7rem 1.3rem;
+  border-radius: var(--radius-sm);
   font-weight: 700;
-  font-size: 0.95rem;
-  transition: all 0.2s;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  transition:
+    background var(--dur-short) var(--ease-out),
+    border-color var(--dur-short) var(--ease-out);
 }
 
 .btn-primary {
   background: var(--accent);
-  color: #0a0a0c;
+  color: var(--accent-ink);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
 }
 
 .btn-secondary {
@@ -150,7 +174,7 @@ a {
 }
 
 .btn-secondary:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
 
 /* ---- Docs layout ---- */
@@ -163,10 +187,10 @@ a {
 }
 
 .docs-sidebar {
-  width: 250px;
+  width: 248px;
   flex-shrink: 0;
   border-right: 1px solid var(--line);
-  padding: 2.5rem 1.5rem;
+  padding: 2.25rem 1.25rem;
   position: sticky;
   top: var(--header-h);
   align-self: flex-start;
@@ -183,7 +207,7 @@ a {
   gap: 0.6rem;
   min-height: var(--menu-h);
   padding: 0 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   font-size: 0.9rem;
   font-weight: 500;
@@ -205,7 +229,7 @@ a {
 .docs-menu-chevron {
   margin-left: auto;
   color: var(--dim);
-  transition: transform 150ms var(--ease-out);
+  transition: transform var(--dur-short) var(--ease-out);
 }
 
 .docs-menu[open] .docs-menu-chevron {
@@ -218,7 +242,7 @@ a {
 
 .docs-menu-toggle:focus-visible,
 .docs-sidebar-nav a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -234,12 +258,12 @@ a {
 }
 
 .docs-sidebar-title {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   color: var(--faint);
-  margin-bottom: 0.9rem;
+  margin-bottom: 0.65rem;
+  padding-inline: 0.65rem;
 }
 
 .docs-sidebar-nav {
@@ -252,13 +276,13 @@ a {
 
 .docs-sidebar-nav a {
   display: block;
-  padding: 0.4rem 0.75rem;
-  border-radius: 0.5rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: var(--radius-sm);
   color: var(--dim);
   font-size: 0.875rem;
   transition:
-    color 0.2s,
-    background 0.2s;
+    color var(--dur-short) var(--ease-out),
+    background var(--dur-short) var(--ease-out);
 }
 
 .docs-sidebar-nav a:hover {
@@ -267,50 +291,53 @@ a {
 }
 
 .docs-sidebar-nav a.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
+  font-weight: 500;
 }
 
 .docs-sidebar-section {
-  margin-top: 2rem;
+  margin-top: 1.75rem;
 }
 
 .docs-content {
   flex: 1;
   min-width: 0;
-  padding: 3.5rem 3rem 6rem;
-  max-width: 820px;
+  padding: 3rem 3rem 5.5rem;
+  max-width: 800px;
 }
 
 .docs-content h1 {
-  font-size: 2.25rem;
+  font-size: clamp(1.75rem, 3vw, 2.2rem);
   font-weight: 700;
-  letter-spacing: -0.02em;
+  font-style: normal;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
   margin-bottom: 1rem;
 }
 
-/* Docs headings break between phrases ("yurucommu / ドキュメント", not
-   "ドキュメ / ント") where the browser supports it (Chromium); elsewhere the
-   default applies. keep-all is not used: it made long headings one run that
-   then split anywhere, Latin words included. */
+/* Docs headings break between phrases where supported. */
 .docs-content :is(h1, h2, h3) {
+  min-width: 0;
+  overflow-wrap: anywhere;
   word-break: auto-phrase;
+  font-style: normal;
 }
 
 .docs-content h2 {
-  font-size: 1.5rem;
+  font-size: 1.4rem;
   font-weight: 700;
-  margin-top: 3rem;
+  margin-top: 2.75rem;
   margin-bottom: 1rem;
-  padding-bottom: 0.6rem;
+  padding-bottom: 0.55rem;
   border-bottom: 1px solid var(--line);
 }
 
 .docs-content h3 {
-  font-size: 1.15rem;
+  font-size: 1.125rem;
   font-weight: 700;
   margin-top: 2rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.7rem;
 }
 
 .docs-content p {
@@ -331,29 +358,35 @@ a {
 
 .docs-content a {
   color: var(--ink);
-  border-bottom: 1px solid var(--line-2);
-  transition: border-color 0.2s;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 0.25em;
+  transition:
+    color var(--dur-short) var(--ease-out),
+    text-decoration-color var(--dur-short) var(--ease-out);
 }
 
 .docs-content a:hover {
-  border-color: var(--accent);
+  color: var(--accent-text);
+  text-decoration-color: var(--accent-text);
 }
 
 .docs-content code {
   overflow-wrap: anywhere;
   font-family: var(--mono);
   font-size: 0.85em;
-  background: var(--bg-2);
+  background: var(--code-bg);
   border: 1px solid var(--line);
-  padding: 0.1rem 0.4rem;
-  border-radius: 0.35rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  color: var(--ink);
 }
 
 .docs-content pre {
-  background: var(--bg-2);
+  background: var(--code-bg);
   border: 1px solid var(--line);
-  border-radius: 0.65rem;
-  padding: 1.1rem 1.25rem;
+  border-radius: var(--radius-sm);
+  padding: 1rem 1.25rem;
   overflow-x: auto;
   margin-bottom: 1.5rem;
 }
@@ -367,32 +400,27 @@ a {
 }
 
 .docs-content .lead {
-  font-size: 1.2rem;
+  font-size: 1.125rem;
   color: var(--dim);
   margin-bottom: 2rem;
 }
 
 .docs-content .note {
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   color: var(--faint);
   margin: 1rem 0 1.5rem;
 }
 
 /* ---- Tables ---- */
-/* Wide tables scroll inside their own box instead of widening the page.
-   The box is a named, focusable region so keyboard users can scroll it in
-   browsers that do not focus scroll containers on their own (Safari). */
 .docs-table-scroll {
   margin: 1.5rem 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
 
-/* Scrolling tables and code blocks take keyboard focus (tabindex in the
-   page source) so they can be scrolled with the arrow keys. */
 .docs-table-scroll:focus-visible,
 .docs-content pre:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -410,10 +438,6 @@ a {
   vertical-align: top;
 }
 
-/* For tables whose first column is a short label (a tab, a setting, a
-   role). In a narrow table those labels broke mid-word ("コミュニ / ティ");
-   keep each label whole. Opt-in: on tables with long first-column phrases
-   it would widen the table into sideways scrolling. */
 .docs-table-labels td:first-child,
 .docs-table-labels th:first-child {
   word-break: keep-all;
@@ -422,18 +446,14 @@ a {
 .docs-table thead th {
   background: var(--bg-2);
   font-weight: 700;
-  font-size: 0.78rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--dim);
+  font-size: 0.8rem;
+  color: var(--ink);
 }
 
 .docs-table code {
   white-space: nowrap;
 }
 
-/* Long JSON bodies would otherwise push later columns out of view. Wrap only
-   at spaces so narrow screens scroll the table instead of splitting tokens. */
 .docs-table-code-wrap code {
   white-space: normal;
   overflow-wrap: normal;
@@ -444,8 +464,8 @@ a {
   margin: 1.5rem 0;
   padding: 1rem 1.25rem;
   border: 1px solid var(--line);
-  border-left: 2px solid var(--accent);
-  border-radius: 0.5rem;
+  border-left: 2px solid var(--accent-text);
+  border-radius: var(--radius-sm);
   background: var(--bg-2);
   color: var(--dim);
 }
@@ -455,22 +475,20 @@ a {
 }
 
 .callout-warn {
-  border-left-color: #c9a227;
+  border-left-color: var(--warn);
 }
 
-/* ---- Status / scope pills ---- */
+/* ---- Status / scope labels ---- */
 .spec-status,
 .spec-scope {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.2rem 0.7rem;
+  padding: 0.15rem 0.5rem;
   border: 1px solid var(--line-2);
-  border-radius: 9999px;
+  border-radius: 0.25rem;
   font-family: var(--mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.72rem;
   color: var(--dim);
 }
 
@@ -478,9 +496,10 @@ a {
   margin-left: 0.5rem;
 }
 
-.spec-status.stable {
-  color: var(--accent);
-  border-color: var(--accent);
+.spec-status.stable,
+.spec-scope.federation {
+  color: var(--accent-text);
+  border-color: var(--accent-text);
 }
 
 .spec-status.draft,
@@ -488,38 +507,33 @@ a {
   color: var(--dim);
 }
 
-.spec-scope.federation {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 /* ---- Category / card grid (specs) ---- */
 .category-section {
-  margin-top: 3rem;
-  padding: 1.75rem;
+  margin-top: 2.5rem;
+  padding: 1.5rem;
   border: 1px solid var(--line);
-  border-radius: 0.85rem;
+  border-radius: var(--radius-md);
   background: var(--bg-2);
 }
 
 .category-header {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  margin-bottom: 1rem;
+  gap: 0.85rem;
+  margin-bottom: 0.85rem;
 }
 
 .category-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 0.6rem;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
   background: var(--accent-soft);
 }
 
 .category-title {
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   font-weight: 700;
   margin: 0;
   border: 0;
@@ -536,43 +550,44 @@ a {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 1rem;
-  margin-top: 1.5rem;
+  margin-top: 1.25rem;
 }
 
 .card {
-  padding: 1.35rem;
+  display: block;
+  padding: 1.25rem;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 0.75rem;
-  transition:
-    border-color 0.2s,
-    transform 0.2s;
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  transition: border-color var(--dur-short) var(--ease-out);
+}
+
+.docs-content a.card {
+  text-decoration: none;
 }
 
 .card:hover {
-  border-color: var(--line-2);
-  transform: translateY(-2px);
+  border-color: var(--accent-text);
 }
 
 .card-title {
   font-size: 1.05rem;
   font-weight: 700;
   margin-bottom: 0.4rem;
+  color: var(--ink);
 }
 
-/* A card's title and description sit inside the docs content; without these
-   they took the docs h3/p margins and every card grew empty space. */
 .docs-content :is(h2, h3, h4).card-title {
   margin-top: 0;
 }
 
-/* A group heading belongs with the cards under it. */
 .docs-content h3 + .card-grid {
   margin-top: 0.75rem;
 }
 
 .card .spec-status {
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.55rem;
 }
 
 .docs-content p.card-description {
@@ -581,7 +596,7 @@ a {
 
 .docs-content h2.card-title {
   font-size: 1.15rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.65rem;
   padding-bottom: 0;
   border-bottom: 0;
 }
@@ -594,17 +609,16 @@ a {
 .card-tag {
   display: inline-block;
   font-family: var(--mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 0.6rem;
+  font-size: 0.72rem;
+  color: var(--accent-text);
+  margin-bottom: 0.5rem;
 }
 
 /* ---- Footer (docs) ---- */
 .footer {
   border-top: 1px solid var(--line);
-  padding: 2.5rem 1.75rem;
+  background: var(--bg-2);
+  padding: 2rem 1.5rem;
 }
 
 .footer-inner {
@@ -624,13 +638,17 @@ a {
 .footer-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.5rem;
+  gap: 0.25rem 1.5rem;
 }
 
 .footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--dim);
-  font-size: 0.85rem;
-  transition: color 0.2s;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  transition: color var(--dur-short) var(--ease-out);
 }
 
 .footer-link:hover {
@@ -638,8 +656,7 @@ a {
 }
 
 .footer-copy {
-  font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--faint);
 }
 
@@ -660,8 +677,7 @@ a {
     padding: 0 0.75rem;
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    background: var(--glass-strong);
-    backdrop-filter: blur(12px);
+    background: var(--bg);
     overflow: visible;
   }
   .docs-menu-body {
@@ -674,7 +690,6 @@ a {
     padding: 0.6rem 0.75rem;
     font-size: 0.95rem;
   }
-  /* The scrolling menu clips anything drawn outside it. */
   .docs-sidebar-nav a:focus-visible {
     outline-offset: -2px;
   }
@@ -685,7 +700,7 @@ a {
     margin-top: 1.5rem;
   }
   .docs-content {
-    padding: 2.5rem 1.5rem 4rem;
+    padding: 2.25rem 1.25rem 4rem;
   }
   .header-links {
     gap: 1rem;
@@ -694,7 +709,7 @@ a {
 
 @media (max-width: 600px) {
   .docs-content h1 {
-    font-size: 1.85rem;
+    font-size: 1.75rem;
   }
 }
 
@@ -708,7 +723,13 @@ a {
   html {
     scroll-behavior: auto;
   }
-  .docs-menu-chevron {
+  .docs-menu-chevron,
+  .header-link,
+  .header-cta,
+  .docs-sidebar-nav a,
+  .docs-content a,
+  .card,
+  .footer-link {
     transition: none;
   }
 }
@@ -720,10 +741,9 @@ a {
   z-index: 1000;
   padding: 0.5rem 0.9rem;
   background: var(--accent);
-  /* Dark on the light accent, as text selection does: white was 2.39:1. */
-  color: var(--bg);
+  color: var(--accent-ink);
   text-decoration: none;
-  border-radius: 0 0 8px 0;
+  border-radius: 0 0 6px 0;
 }
 .skip:focus {
   left: 0;
