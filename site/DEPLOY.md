@@ -64,7 +64,14 @@ guards:
 
 After the upload, the adapter reads both the immutable deployment URL and
 `https://yurucommu.com/`. Each response must be HTTP 200 and contain the exact
-checked `site/index.html` bytes. A failed readback does not trigger a retry.
+checked `site/index.html` bytes. It also stages the current release's Edge
+`1.0.0` artifacts (`scripts/prepare-takoform-edge-v1-artifacts.ts`) into a
+temporary upload directory under `/artifacts/edge-v1/v<package-version>/`
+without committing generated Worker bundles to Git, verifies SHA-256 agreement
+with `deploy/takoform-edge-v1/variables.tf` before upload, and reads back the
+manifests and Worker entrypoint with `redirect: "manual"` and
+`accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). A failed
+readback does not trigger a retry.
 
 The landing page keeps a Takosumi `/install?git=<repository-url>` CTA. Takosumi
 reads the repository's own install manifest after the link opens; this page

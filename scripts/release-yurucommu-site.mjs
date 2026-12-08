@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,11 +20,14 @@ const PROJECT = "yurucommu-website";
 const PUBLIC_ORIGIN = "https://yurucommu.com";
 const SURFACE = "yurucommu-site";
 const CHECK = ["bun", "run", "check:site"];
+const EDGE_V1_VARIABLES_PATH = "deploy/takoform-edge-v1/variables.tf";
+const EDGE_V1_PREPARE_SCRIPT = "scripts/prepare-takoform-edge-v1-artifacts.ts";
 const ENVIRONMENTS = new Set(["integration", "production"]);
 const IMMUTABLE_HOST = new RegExp(
   `^[a-z0-9-]+\\.${PROJECT}\\.pages\\.dev$`,
   "u",
 );
+const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
 const bytesDigest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const asText = (value) =>
@@ -51,6 +64,7 @@ function defaultRun(
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
   });
   if (result.pid > 0 && typeof onSpawn === "function") onSpawn();
   if (result.error) throw result.error;
@@ -83,6 +97,198 @@ async function invoke(run, command, args, options) {
 
 async function gitText(git, args) {
   return outputOf(await git(args)).stdout.trim();
+}
+
+function terraformStringDefault(source, variable) {
+  return source
+    .match(
+      new RegExp(`variable\\s+"${variable}"\\s*\\{([\\s\\S]*?)\\n\\}`, "u"),
+    )?.[1]
+    ?.match(/default\s+=\s+"([^"]*)"/u)?.[1];
+}
+
+function readPinnedEdgeV1Artifacts(repo) {
+  const pkg = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8"));
+  const version = typeof pkg?.version === "string" ? pkg.version.trim() : "";
+  if (!version) throw new Error("package.json version is missing");
+  const tag = `v${version}`;
+  const prefix = `/artifacts/edge-v1/${tag}/`;
+  const baseUrl = `${PUBLIC_ORIGIN}${prefix}`;
+  const varsSource = readFileSync(
+    resolve(repo, EDGE_V1_VARIABLES_PATH),
+    "utf8",
+  );
+  const workerManifestUrl = terraformStringDefault(
+    varsSource,
+    "worker_manifest_url",
+  );
+  const workerManifestSha256 = terraformStringDefault(
+    varsSource,
+    "worker_manifest_sha256",
+  );
+  const schemaManifestUrl = terraformStringDefault(
+    varsSource,
+    "schema_manifest_url",
+  );
+  const schemaManifestSha256 = terraformStringDefault(
+    varsSource,
+    "schema_manifest_sha256",
+  );
+  if (workerManifestUrl !== `${baseUrl}worker-manifest.json`) {
+    throw new Error(
+      `${EDGE_V1_VARIABLES_PATH} worker_manifest_url is ${workerManifestUrl ?? "<missing>"}, expected ${baseUrl}worker-manifest.json`,
+    );
+  }
+  if (schemaManifestUrl !== `${baseUrl}schema-manifest.json`) {
+    throw new Error(
+      `${EDGE_V1_VARIABLES_PATH} schema_manifest_url is ${schemaManifestUrl ?? "<missing>"}, expected ${baseUrl}schema-manifest.json`,
+    );
+  }
+  if (!SHA256_PATTERN.test(workerManifestSha256 ?? "")) {
+    throw new Error(
+      `${EDGE_V1_VARIABLES_PATH} worker_manifest_sha256 is invalid`,
+    );
+  }
+  if (!SHA256_PATTERN.test(schemaManifestSha256 ?? "")) {
+    throw new Error(
+      `${EDGE_V1_VARIABLES_PATH} schema_manifest_sha256 is invalid`,
+    );
+  }
+  return {
+    version,
+    tag,
+    prefix,
+    baseUrl,
+    workerManifestUrl,
+    workerManifestSha256,
+    schemaManifestUrl,
+    schemaManifestSha256,
+  };
+}
+
+async function stageSiteWithEdgeV1Artifacts({
+  repo,
+  siteRoot,
+  command,
+  stageHook,
+}) {
+  const pinned = readPinnedEdgeV1Artifacts(repo);
+  const stagingRoot = mkdtempSync(join(tmpdir(), "yurucommu-site-stage-"));
+  chmodSync(stagingRoot, 0o700);
+  try {
+    cpSync(siteRoot, stagingRoot, { recursive: true });
+    const artifactParent = join(stagingRoot, "artifacts", "edge-v1");
+    mkdirSync(artifactParent, { recursive: true });
+    const artifactDir = join(artifactParent, pinned.tag);
+    if (stageHook) {
+      await stageHook({
+        repo,
+        outputDir: artifactDir,
+        baseUrl: pinned.baseUrl,
+        pinned,
+      });
+    } else {
+      await invoke(
+        command,
+        "bun",
+        [EDGE_V1_PREPARE_SCRIPT, artifactDir, pinned.baseUrl, "--build"],
+        { cwd: repo },
+      );
+    }
+
+    const workerManifestBytes = readFileSync(
+      join(artifactDir, "worker-manifest.json"),
+    );
+    const schemaManifestBytes = readFileSync(
+      join(artifactDir, "schema-manifest.json"),
+    );
+    const workerEntryBytes = readFileSync(
+      join(artifactDir, "yurucommu-worker.js"),
+    );
+    const workerManifestSha = bytesDigest(workerManifestBytes);
+    const schemaManifestSha = bytesDigest(schemaManifestBytes);
+    const workerEntrySha = bytesDigest(workerEntryBytes);
+    if (workerManifestSha !== pinned.workerManifestSha256) {
+      throw new Error(
+        `built worker-manifest.json sha256 ${workerManifestSha} does not match pinned ${pinned.workerManifestSha256} in ${EDGE_V1_VARIABLES_PATH}`,
+      );
+    }
+    if (schemaManifestSha !== pinned.schemaManifestSha256) {
+      throw new Error(
+        `built schema-manifest.json sha256 ${schemaManifestSha} does not match pinned ${pinned.schemaManifestSha256} in ${EDGE_V1_VARIABLES_PATH}`,
+      );
+    }
+
+    const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
+    const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
+    for (const [label, manifest] of [
+      ["worker-manifest.json", workerManifest],
+      ["schema-manifest.json", schemaManifest],
+    ]) {
+      if (!Array.isArray(manifest?.files)) {
+        throw new Error(`${label} is missing files array`);
+      }
+      for (const entry of manifest.files) {
+        if (
+          typeof entry?.path !== "string" ||
+          !entry.path ||
+          entry.path.startsWith("/") ||
+          entry.path.includes("..")
+        ) {
+          throw new Error(`${label} contains unsafe path ${entry?.path}`);
+        }
+        const entryBytes = readFileSync(join(artifactDir, entry.path));
+        const entrySha = bytesDigest(entryBytes);
+        if (entrySha !== entry.sha256) {
+          throw new Error(
+            `staged ${entry.path} sha256 ${entrySha} does not match ${label} entry ${entry.sha256}`,
+          );
+        }
+      }
+    }
+
+    const readbackFiles = [
+      {
+        path: `${pinned.prefix}worker-manifest.json`,
+        bytes: workerManifestBytes.length,
+        sha256: workerManifestSha,
+      },
+      {
+        path: `${pinned.prefix}schema-manifest.json`,
+        bytes: schemaManifestBytes.length,
+        sha256: schemaManifestSha,
+      },
+      {
+        path: `${pinned.prefix}yurucommu-worker.js`,
+        bytes: workerEntryBytes.length,
+        sha256: workerEntrySha,
+      },
+    ];
+    const firstMigration = schemaManifest.files[0];
+    if (firstMigration) {
+      const firstMigrationBytes = readFileSync(
+        join(artifactDir, firstMigration.path),
+      );
+      readbackFiles.push({
+        path: `${pinned.prefix}${firstMigration.path}`,
+        bytes: firstMigrationBytes.length,
+        sha256: firstMigration.sha256,
+      });
+    }
+
+    return {
+      stagingRoot,
+      artifacts: {
+        version: pinned.version,
+        tag: pinned.tag,
+        prefix: pinned.prefix,
+        files: readbackFiles,
+      },
+    };
+  } catch (error) {
+    rmSync(stagingRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function sourceIdentity(environment, git) {
@@ -205,11 +411,76 @@ async function readback(fetchImpl, origin, expected, providerReadback) {
   };
 }
 
+/**
+ * Verifies staged Edge 1.0.0 artifacts under the exact anonymous zero-redirect
+ * identity-encoding transport that production Takoserver v2.0.0 enforces.
+ */
+async function readbackEdgeV1Artifact(
+  fetchImpl,
+  origin,
+  file,
+  providerReadback,
+) {
+  if (providerReadback) {
+    const result = await providerReadback({
+      origin,
+      path: file.path,
+      expected: { bytes: file.bytes, sha256: file.sha256 },
+    });
+    if (
+      result?.status !== 200 ||
+      result.bytes !== file.bytes ||
+      result.sha256 !== file.sha256
+    ) {
+      throw new Error(
+        `${origin}${file.path} did not serve the staged Edge v1 artifact bytes`,
+      );
+    }
+    return result;
+  }
+  const url = `${origin}${file.path}`;
+  const response = await fetchImpl(url, {
+    method: "GET",
+    credentials: "omit",
+    redirect: "manual",
+    headers: { "accept-encoding": "identity" },
+  });
+  if (response.status !== 200 || response.redirected) {
+    throw new Error(
+      `${url} must return direct HTTP 200 without redirects (got HTTP ${response.status})`,
+    );
+  }
+  const encoding = response.headers
+    .get("content-encoding")
+    ?.trim()
+    .toLowerCase();
+  if (encoding && encoding !== "identity") {
+    throw new Error(
+      `${url} returned disallowed content-encoding ${encoding}; Takoserver requires identity`,
+    );
+  }
+  const body = Buffer.from(await response.arrayBuffer());
+  const digest = bytesDigest(body);
+  if (body.length !== file.bytes || digest !== file.sha256) {
+    throw new Error(
+      `${url} bytes drifted (got sha256 ${digest}, expected ${file.sha256})`,
+    );
+  }
+  return {
+    origin,
+    path: file.path,
+    status: response.status,
+    bytes: body.length,
+    sha256: digest,
+  };
+}
+
 function releaseEvidence({
   environment,
   source,
   siteDigest,
   deploymentUrl: url,
+  edgeV1Artifacts,
 }) {
   return {
     environment,
@@ -218,12 +489,14 @@ function releaseEvidence({
     site: SITE,
     siteSha256: siteDigest,
     ...(url ? { deploymentUrl: url } : {}),
+    ...(edgeV1Artifacts ? { edgeV1Artifacts } : {}),
   };
 }
 
 export async function deployYurucommuSite({
   repo = REPO,
   environment,
+  includeEdgeV1Artifacts = false,
   run = defaultRun,
   git,
   fetchImpl = fetch,
@@ -245,6 +518,8 @@ export async function deployYurucommuSite({
   let uploadStarted = false;
   let url = null;
   let providerOutput = null;
+  let stagingRoot = null;
+  let stagedArtifacts = null;
   try {
     Object.assign(source, await sourceIdentity(environment, gitRun));
     const siteRoot = resolve(repo, SITE);
@@ -257,10 +532,23 @@ export async function deployYurucommuSite({
     const index = readFileSync(join(siteRoot, "index.html"));
     siteDigest = bytesDigest(index);
 
+    let uploadRoot = siteRoot;
+    if (includeEdgeV1Artifacts) {
+      const staged = await stageSiteWithEdgeV1Artifacts({
+        repo,
+        siteRoot,
+        command,
+        stageHook: provider.stageEdgeV1Artifacts,
+      });
+      stagingRoot = staged.stagingRoot;
+      stagedArtifacts = staged.artifacts;
+      uploadRoot = stagingRoot;
+    }
+
     const uploadArgs = [
       "pages",
       "deploy",
-      siteRoot,
+      uploadRoot,
       "--project-name",
       PROJECT,
       "--branch",
@@ -273,7 +561,7 @@ export async function deployYurucommuSite({
       raw = await provider.upload({
         repo,
         environment,
-        siteRoot,
+        siteRoot: uploadRoot,
         branch: source.branch,
         commit: source.commit,
       });
@@ -299,6 +587,41 @@ export async function deployYurucommuSite({
       environment === "production"
         ? await readback(fetchImpl, PUBLIC_ORIGIN, expected, provider.readback)
         : null;
+
+    let edgeV1Evidence = null;
+    if (stagedArtifacts) {
+      const immutableArtifacts = [];
+      const publicArtifacts = [];
+      for (const file of stagedArtifacts.files) {
+        immutableArtifacts.push(
+          await readbackEdgeV1Artifact(
+            fetchImpl,
+            url,
+            file,
+            provider.readbackArtifact,
+          ),
+        );
+        if (environment === "production") {
+          publicArtifacts.push(
+            await readbackEdgeV1Artifact(
+              fetchImpl,
+              PUBLIC_ORIGIN,
+              file,
+              provider.readbackArtifact,
+            ),
+          );
+        }
+      }
+      edgeV1Evidence = {
+        version: stagedArtifacts.version,
+        prefix: stagedArtifacts.prefix,
+        immutableReadbacks: immutableArtifacts,
+        ...(environment === "production"
+          ? { publicReadbacks: publicArtifacts }
+          : {}),
+      };
+    }
+
     const result = {
       kind: "takos.deploy-result@v1",
       surface: SURFACE,
@@ -308,6 +631,7 @@ export async function deployYurucommuSite({
         source,
         siteDigest,
         deploymentUrl: url,
+        edgeV1Artifacts: edgeV1Evidence,
       }),
       immutableReadback: immutable,
       ...(publicReadback ? { publicReadback } : {}),
@@ -329,6 +653,12 @@ export async function deployYurucommuSite({
           source,
           siteDigest,
           deploymentUrl: url,
+          edgeV1Artifacts: stagedArtifacts
+            ? {
+                version: stagedArtifacts.version,
+                prefix: stagedArtifacts.prefix,
+              }
+            : null,
         }),
         provider:
           providerOutput ??
@@ -338,6 +668,10 @@ export async function deployYurucommuSite({
         cause: error instanceof Error ? error : undefined,
       },
     );
+  } finally {
+    if (stagingRoot) {
+      rmSync(stagingRoot, { recursive: true, force: true });
+    }
   }
 }
 

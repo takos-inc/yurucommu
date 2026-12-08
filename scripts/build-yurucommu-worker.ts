@@ -14,7 +14,10 @@ import {
 import { bundledMigrationsFromSchemaBundle } from "./bundled-d1-migrations.ts";
 import { readCheckedSchemaBundle } from "./generate-schema-bundle.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
-import { TAKOFORM_V2_WORKER_PATH } from "./yurucommu-worker-output.ts";
+import {
+  TAKOFORM_EDGE_V1_WORKER_PATH,
+  TAKOFORM_V2_WORKER_PATH,
+} from "./yurucommu-worker-output.ts";
 
 export { contentTypeFor } from "../src/worker/embedded-assets.ts";
 
@@ -29,6 +32,14 @@ const takoformV2ClientDir = new URL("./client/", TAKOFORM_V2_WORKER_PATH);
 const takoformV2EntryFile = new URL(
   "./yurucommu-entry.generated.ts",
   TAKOFORM_V2_WORKER_PATH,
+);
+const takoformEdgeV1ClientDir = new URL(
+  "./client/",
+  TAKOFORM_EDGE_V1_WORKER_PATH,
+);
+const takoformEdgeV1EntryFile = new URL(
+  "./yurucommu-entry.generated.ts",
+  TAKOFORM_EDGE_V1_WORKER_PATH,
 );
 const dispatcherCandidateEntryFile = new URL(
   "../actor-candidate/yurucommu-call-dispatcher.ts",
@@ -152,26 +163,28 @@ export default ${factory}(EMBEDDED_ASSETS, BUNDLED_D1_MIGRATIONS);
 ${actorExports}`;
 }
 
-export async function main(takoformV2 = false): Promise<void> {
+export async function buildPortableWorker(
+  target: "takoform-v2" | "edge-v1",
+): Promise<void> {
   resolveWorkerEntryProfile();
   const migrations = bundledMigrationsFromSchemaBundle(
     await readCheckedSchemaBundle(),
   );
-  const clientDir = takoformV2 ? takoformV2ClientDir : distDir;
-  const entryFile = takoformV2 ? takoformV2EntryFile : tempEntryFile;
-  const workerFile = takoformV2 ? TAKOFORM_V2_WORKER_PATH : outputFile;
-  if (takoformV2) await rm(workerFile, { force: true });
-  await run([
-    "bun",
-    "run",
-    "build:client",
-    ...(takoformV2 ? ["--outDir", clientDir.pathname] : []),
-  ]);
+  const clientDir =
+    target === "edge-v1" ? takoformEdgeV1ClientDir : takoformV2ClientDir;
+  const entryFile =
+    target === "edge-v1" ? takoformEdgeV1EntryFile : takoformV2EntryFile;
+  const workerFile =
+    target === "edge-v1"
+      ? TAKOFORM_EDGE_V1_WORKER_PATH
+      : TAKOFORM_V2_WORKER_PATH;
+  await rm(workerFile, { force: true });
+  await run(["bun", "run", "build:client", "--outDir", clientDir.pathname]);
   const assets: EmbeddedAssets = {};
   await collectAssets(clientDir, assets);
   await writeFile(
     entryFile,
-    createEntrySource(assets, "default", migrations, takoformV2),
+    createEntrySource(assets, "default", migrations, true),
   );
   try {
     await build({
@@ -187,6 +200,39 @@ export async function main(takoformV2 = false): Promise<void> {
   } finally {
     stop();
     await rm(entryFile).catch(() => undefined);
+  }
+}
+
+export async function main(takoformV2 = false): Promise<void> {
+  if (takoformV2) {
+    await buildPortableWorker("takoform-v2");
+    return;
+  }
+  resolveWorkerEntryProfile();
+  const migrations = bundledMigrationsFromSchemaBundle(
+    await readCheckedSchemaBundle(),
+  );
+  await run(["bun", "run", "build:client"]);
+  const assets: EmbeddedAssets = {};
+  await collectAssets(distDir, assets);
+  await writeFile(
+    tempEntryFile,
+    createEntrySource(assets, "default", migrations, false),
+  );
+  try {
+    await build({
+      entryPoints: [tempEntryFile.pathname],
+      outfile: outputFile.pathname,
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      conditions: ["workerd", "worker", "browser"],
+      external: ["cloudflare:*", "node:*"],
+    });
+  } finally {
+    stop();
+    await rm(tempEntryFile).catch(() => undefined);
   }
 }
 
@@ -270,6 +316,8 @@ if (import.meta.main) {
       await buildTakoformActorCandidate();
     } else if (process.argv.includes("--dispatcher-candidate-only")) {
       await buildCallDispatcherCandidate();
+    } else if (process.argv.includes("--edge-v1")) {
+      await buildPortableWorker("edge-v1");
     } else {
       await main(process.argv.includes("--takoform-v2"));
     }

@@ -414,7 +414,7 @@ describe("release version", () => {
     const artifactUrl =
       release?.artifact.url ??
       `${releaseRepository}/releases/download/${packageTag}/yurucommu-worker.js`;
-    expect(repositoryManifest.apiVersion).toBe("takosumi.com/v2.4");
+    expect(repositoryManifest.apiVersion).toBe("takosumi.com/v2.6");
     expect(repositoryManifest.kind).toBe("Repository");
     const rootModule = repositoryManifest.install.modules["."];
     const managedModule = repositoryManifest.install.modules["deploy/takoform"];

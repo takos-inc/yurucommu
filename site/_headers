@@ -26,3 +26,14 @@
 /img/og.png
   Content-Type: image/png
   Cache-Control: public, max-age=86400
+# Immutable Edge 1.0.0 WorkerBundle and SQLiteMigrationSet artifacts staged
+# during `bun run deploy -- yurucommu-site`.
+/artifacts/edge-v1/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable
+/artifacts/edge-v1/*.json
+  Content-Type: application/json; charset=utf-8
+/artifacts/edge-v1/*.js
+  Content-Type: application/javascript; charset=utf-8
+/artifacts/edge-v1/*.sql
+  Content-Type: application/sql; charset=utf-8

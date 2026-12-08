@@ -248,7 +248,14 @@ function git(repoRoot: string, arguments_: readonly string[]): string {
 export function readScannedModules(
   repoRoot: string = REPO_ROOT,
 ): readonly TerraformModuleFacts[] {
-  const tracked = git(repoRoot, ["ls-files", "--", "*.tf"])
+  const tracked = git(repoRoot, [
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    "*.tf",
+  ])
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.endsWith(".tf"));
@@ -488,16 +495,16 @@ export function evaluateInstallIdentity(
   }
   const manifest = repository.takosumi;
   if (
-    manifest.apiVersion !== "takosumi.com/v2.4" ||
+    manifest.apiVersion !== "takosumi.com/v2.6" ||
     manifest.kind !== "Repository"
   ) {
     failures.push(
-      `install identity: ${TAKOSUMI_MANIFEST_PATH} must be a takosumi.com/v2.4 Repository document`,
+      `install identity: ${TAKOSUMI_MANIFEST_PATH} must be a takosumi.com/v2.6 Repository document`,
     );
   }
   if (manifest.install?.defaultModule !== undefined) {
     failures.push(
-      `install identity: ${TAKOSUMI_MANIFEST_PATH} carries install.defaultModule, which the closed takosumi.com/v2.4 object does not accept`,
+      `install identity: ${TAKOSUMI_MANIFEST_PATH} carries install.defaultModule, which the closed takosumi.com/v2.6 object does not accept`,
     );
   }
   const declaredModulePaths = Object.keys(manifest.install?.modules ?? {});

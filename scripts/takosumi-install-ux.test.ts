@@ -272,7 +272,7 @@ describe("repository-owned Takosumi install UX", () => {
       "kind",
       "install",
     ]);
-    expect(manifest.apiVersion).toBe("takosumi.com/v2.4");
+    expect(manifest.apiVersion).toBe("takosumi.com/v2.6");
     expect(manifest.kind).toBe("Repository");
     assertExactKeys(manifest.install as unknown as Record<string, unknown>, [
       "modules",
@@ -281,11 +281,19 @@ describe("repository-owned Takosumi install UX", () => {
       ".",
       "deploy/cloudflare",
       "deploy/takoform",
+      "deploy/takoform-edge-v1",
     ]);
+    const edgeModule = manifest.install.modules["deploy/takoform-edge-v1"]!;
     expect(rootModule).toBeDefined();
     expect(managedModule).toBeDefined();
     expect(directModule).toBeDefined();
-    for (const module of [rootModule, managedModule, directModule]) {
+    expect(edgeModule).toBeDefined();
+    for (const module of [
+      rootModule,
+      managedModule,
+      directModule,
+      edgeModule,
+    ]) {
       expect(module.inputs.length).toBeLessThanOrEqual(128);
       expect(module.requires?.length ?? 0).toBeLessThanOrEqual(16);
       expect(module.features?.length ?? 0).toBeLessThanOrEqual(32);
@@ -308,9 +316,16 @@ describe("repository-owned Takosumi install UX", () => {
       "sourceBuild",
       "interfaces",
     ]);
+    assertExactKeys(edgeModule as unknown as Record<string, unknown>, [
+      "inputs",
+      "features",
+      "requires",
+      "interfaces",
+    ]);
     assertLauncherInterface(rootModule, "yurucommu.launcher");
     assertLauncherInterface(managedModule, "yurucommu.launcher");
     assertLauncherInterface(directModule, "yurucommu.launcher");
+    assertLauncherInterface(edgeModule, "yurucommu.launcher");
   });
 
   test("uses only the bounded repository presentation vocabulary", () => {
@@ -579,7 +594,7 @@ describe("repository-owned Takosumi install UX", () => {
       const directory = path === "." ? rootUrl : new URL(`${path}/`, rootUrl);
       const source = (
         await Promise.all(
-          ["main.tf", "outputs.tf"].map((file) =>
+          ["main.tf", "variables.tf", "outputs.tf"].map((file) =>
             readFile(new URL(file, directory), "utf8").catch(() => ""),
           ),
         )
@@ -740,5 +755,77 @@ describe("repository-owned Takosumi install UX", () => {
         (feature) => feature.id === "notification-push",
       )?.inputs,
     ).toEqual(["notification_push_gateway_url"]);
+  });
+
+  test("Edge 1.0.0 module orders WorkerEndpoint after WorkerDeployment, keeps cleartext secrets out of manifest, and wires OIDC + launcher UX", async () => {
+    const edgeModule = manifest.install.modules["deploy/takoform-edge-v1"];
+    expect(edgeModule).toBeDefined();
+    const edgeInputNames = edgeModule!.inputs.map((input) => input.name);
+    expect(edgeInputNames).toEqual([
+      "project_name",
+      "takosumi_accounts_issuer_url",
+      "takosumi_accounts_client_id",
+      "takosumi_accounts_owner_sub",
+      "worker_manifest_url",
+      "worker_manifest_sha256",
+      "schema_manifest_url",
+      "schema_manifest_sha256",
+      "notification_push_gateway_url",
+    ]);
+    expect(edgeModule!.inputs.some((input) => input.secret)).toBe(false);
+    // Never expose cleartext password or unreachable rotation inputs in the
+    // repository manifest; those remain CLI-only variables.
+    for (const cliOnly of [
+      "auth_password_hash",
+      "private_inputs_version",
+      "encryption_key",
+      "session_hash_salt",
+      "notification_push_gateway_token",
+    ]) {
+      expect(edgeInputNames).not.toContain(cliOnly);
+    }
+    for (const oidcVar of [
+      "takosumi_accounts_issuer_url",
+      "takosumi_accounts_client_id",
+      "takosumi_accounts_owner_sub",
+    ]) {
+      expect(
+        edgeModule!.inputs.find((input) => input.name === oidcVar)?.source,
+      ).toEqual({ kind: "module_default" });
+    }
+    expect(edgeModule!.interfaces).toEqual(managedModule.interfaces);
+    expect(edgeModule!.requires).toEqual([
+      {
+        kind: "identity.oidc",
+        callbackPath: "/api/auth/callback/takos",
+        scopes: ["openid", "profile", "email"],
+        originOutput: "launch_url",
+        deliver: {
+          variables: {
+            issuerUrl: "takosumi_accounts_issuer_url",
+            clientId: "takosumi_accounts_client_id",
+            ownerSubject: "takosumi_accounts_owner_sub",
+          },
+        },
+      },
+    ]);
+    expect(JSON.stringify(edgeModule)).not.toContain('"http.endpoint"');
+    const edgeMain = await readFile(
+      new URL("../deploy/takoform-edge-v1/main.tf", import.meta.url),
+      "utf8",
+    );
+    expect(edgeMain).toContain(
+      'source  = "registry.opentofu.org/takos-inc/edge"',
+    );
+    expect(edgeMain).toContain('version = "~> 1.0"');
+    expect(edgeMain).toContain("private_inputs_wo");
+    expect(edgeMain).toContain("private_inputs_wo_version");
+    expect(edgeMain).toContain('YURUCOMMU_RUNTIME_LANE = "portable"');
+    // WorkerEndpoint/1.0.0 MUST depend on WorkerDeployment and MUST NOT be read
+    // inside WorkerVersion / worker_vars (avoids DAG cycle and HTTP 409).
+    expect(edgeMain).toMatch(
+      /resource\s+"edge_worker_endpoint"\s+"worker"\s*\{[\s\S]*?depends_on\s*=\s*\[edge_worker_deployment\.worker\]/u,
+    );
+    expect(edgeMain).not.toContain("edge_worker_endpoint.worker.url");
   });
 });

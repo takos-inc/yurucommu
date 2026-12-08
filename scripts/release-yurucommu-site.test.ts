@@ -254,6 +254,185 @@ describe("small yurucommu Pages publisher", () => {
       ),
     ).toThrow();
   });
+
+  test("stages Edge 1.0.0 artifacts into a clean temp dir and verifies zero-redirect identity readback", () =>
+    cleanFixture(async ({ repo, index }) => {
+      const workerBytes = Buffer.from("export default { fetch() {} };\n");
+      const migrationBytes = Buffer.from("CREATE TABLE items (id TEXT);\n");
+      const workerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              sha256: resultDigest(workerBytes),
+              mediaType: "application/javascript+module",
+            },
+          ],
+        }) + "\n",
+      );
+      const schemaManifest = Buffer.from(
+        JSON.stringify({
+          files: [
+            {
+              path: "migrations/0000_init.sql",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/migrations/0000_init.sql",
+              sha256: resultDigest(migrationBytes),
+              mediaType: "application/sql",
+            },
+          ],
+        }) + "\n",
+      );
+      const workerManifestSha = resultDigest(workerManifest);
+      const schemaManifestSha = resultDigest(schemaManifest);
+
+      await writeFile(
+        join(repo, "package.json"),
+        JSON.stringify({ version: "2.5.2" }),
+      );
+      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${workerManifestSha}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${schemaManifestSha}"\n}\n`,
+      );
+
+      let uploadedDir = "";
+      const artifactRequests: Array<{ url: string; init?: RequestInit }> = [];
+      const served = new Map<string, Buffer>([
+        ["/", index],
+        ["/artifacts/edge-v1/v2.5.2/worker-manifest.json", workerManifest],
+        ["/artifacts/edge-v1/v2.5.2/schema-manifest.json", schemaManifest],
+        ["/artifacts/edge-v1/v2.5.2/yurucommu-worker.js", workerBytes],
+        ["/artifacts/edge-v1/v2.5.2/migrations/0000_init.sql", migrationBytes],
+      ]);
+
+      const result = await deployYurucommuSite({
+        repo,
+        environment: "production",
+        includeEdgeV1Artifacts: true,
+        git: async (args) => {
+          if (args[0] === "status") return "";
+          if (args[0] === "branch") return "main";
+          if (args[0] === "fetch") return "";
+          return commit;
+        },
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(join(outputDir, "migrations"), { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              workerManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              schemaManifest,
+            );
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              workerBytes,
+            );
+            await writeFile(
+              join(outputDir, "migrations", "0000_init.sql"),
+              migrationBytes,
+            );
+          },
+          upload: async ({ siteRoot }) => {
+            uploadedDir = siteRoot;
+            // Must upload the clean temp staging directory, never mutate site/.
+            expect(siteRoot).not.toBe(join(repo, "site"));
+            expect(
+              await Bun.file(join(repo, "site", "artifacts")).exists(),
+            ).toBe(false);
+            expect(
+              await Bun.file(
+                join(
+                  siteRoot,
+                  "artifacts",
+                  "edge-v1",
+                  "v2.5.2",
+                  "worker-manifest.json",
+                ),
+              ).exists(),
+            ).toBe(true);
+            return { url: immutableUrl };
+          },
+        },
+        fetchImpl: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname.startsWith("/artifacts/")) {
+            artifactRequests.push({ url: String(input), init });
+          }
+          const body = served.get(url.pathname);
+          return new Response(body ? new Uint8Array(body) : "not found", {
+            status: body ? 200 : 404,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        },
+      });
+
+      expect(result.status).toBe("PUBLISHED");
+      expect(result.edgeV1Artifacts?.version).toBe("2.5.2");
+      expect(result.edgeV1Artifacts?.immutableReadbacks).toHaveLength(4);
+      expect(result.edgeV1Artifacts?.publicReadbacks).toHaveLength(4);
+      expect(artifactRequests).toHaveLength(8);
+      for (const req of artifactRequests) {
+        expect(req.init?.redirect).toBe("manual");
+        expect(req.init?.credentials).toBe("omit");
+        expect(
+          (req.init?.headers as Record<string, string>)?.["accept-encoding"],
+        ).toBe("identity");
+      }
+      // Temp staging directory is removed after deploy.
+      expect(await Bun.file(join(uploadedDir, "index.html")).exists()).toBe(
+        false,
+      );
+    }));
+
+  test("blocks Edge 1.0.0 staging before upload when digest drifts from variables.tf", () =>
+    cleanFixture(async ({ repo }) => {
+      await writeFile(
+        join(repo, "package.json"),
+        JSON.stringify({ version: "2.5.2" }),
+      );
+      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"a".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"b".repeat(64)}"\n}\n`,
+      );
+
+      let uploads = 0;
+      const failure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(join(outputDir, "worker-manifest.json"), "{}\n");
+            await writeFile(join(outputDir, "schema-manifest.json"), "{}\n");
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              "export default {};\n",
+            );
+          },
+          upload: async () => {
+            uploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(failure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(failure.message).toContain("does not match pinned");
+      expect(uploads).toBe(0);
+    }));
 });
 
 function resultDigest(bytes: Uint8Array) {

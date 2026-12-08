@@ -8,6 +8,13 @@ export type SiteReadback = {
   sha256: string;
 };
 
+export type EdgeV1SiteArtifactsEvidence = {
+  version: string;
+  prefix: string;
+  immutableReadbacks?: SiteReadback[];
+  publicReadbacks?: SiteReadback[];
+};
+
 export type SiteReleaseResult = {
   kind: "takos.deploy-result@v1";
   surface: "yurucommu-site";
@@ -20,6 +27,7 @@ export type SiteReleaseResult = {
   deploymentUrl: string;
   immutableReadback: SiteReadback;
   publicReadback?: SiteReadback;
+  edgeV1Artifacts?: EdgeV1SiteArtifactsEvidence;
   status: "PUBLISHED";
 };
 
@@ -61,6 +69,21 @@ export type SiteProvider = {
     environment: SiteEnvironment;
     siteRoot: string;
   }) => void | Promise<void>;
+  stageEdgeV1Artifacts?: (input: {
+    repo: string;
+    outputDir: string;
+    baseUrl: string;
+    pinned: {
+      version: string;
+      tag: string;
+      prefix: string;
+      baseUrl: string;
+      workerManifestUrl: string;
+      workerManifestSha256: string;
+      schemaManifestUrl: string;
+      schemaManifestSha256: string;
+    };
+  }) => void | Promise<void>;
   upload?: (input: {
     repo: string;
     environment: SiteEnvironment;
@@ -73,6 +96,11 @@ export type SiteProvider = {
     path: "/";
     expected: { bytes: number; sha256: string };
   }) => SiteReadback | Promise<SiteReadback>;
+  readbackArtifact?: (input: {
+    origin: string;
+    path: string;
+    expected: { bytes: number; sha256: string };
+  }) => SiteReadback | Promise<SiteReadback>;
 };
 
 export function parsePagesDeploymentUrl(result: SiteCommandResult): string;
@@ -80,6 +108,7 @@ export function parsePagesDeploymentUrl(result: SiteCommandResult): string;
 export function deployYurucommuSite(options: {
   repo?: string;
   environment: SiteEnvironment;
+  includeEdgeV1Artifacts?: boolean;
   run?: SiteCommand;
   git?: (args: string[]) => SiteCommandResult | Promise<SiteCommandResult>;
   fetchImpl?: SiteFetch;
