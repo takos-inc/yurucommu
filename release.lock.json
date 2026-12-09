@@ -235,6 +235,19 @@
       },
       "commit": "999d8f093838d00b1e5c71b250a18e3ecafa7126",
       "seededFrom": "owning publisher exact tag and three-asset readback; review-only source follow-up"
+    },
+    "v2.5.3": {
+      "artifact": {
+        "filename": "yurucommu-worker.js",
+        "url": "https://github.com/takos-inc/yurucommu/releases/download/v2.5.3/yurucommu-worker.js",
+        "sha256": "sha256:85474123b1671592900385bf0a7edc1b587475f842b5c3bec05ff6800bdfb14f"
+      },
+      "manifest": {
+        "url": "https://github.com/takos-inc/yurucommu/releases/download/v2.5.3/takosumi-artifact.json",
+        "sha256": "sha256:130fde3f2ea4d3c638ebb634ce14dfc1860f064fc8add849d6339ea66a71ab13"
+      },
+      "commit": "16b2a98b65bb086dadeb5b82a0b63c158e41b9ad",
+      "seededFrom": "owning publisher exact tag and three-asset readback; review-only source follow-up"
     }
   }
 }
