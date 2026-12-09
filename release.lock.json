@@ -248,6 +248,19 @@
       },
       "commit": "16b2a98b65bb086dadeb5b82a0b63c158e41b9ad",
       "seededFrom": "owning publisher exact tag and three-asset readback; review-only source follow-up"
+    },
+    "v2.5.4": {
+      "artifact": {
+        "filename": "yurucommu-worker.js",
+        "url": "https://github.com/takos-inc/yurucommu/releases/download/v2.5.4/yurucommu-worker.js",
+        "sha256": "sha256:85474123b1671592900385bf0a7edc1b587475f842b5c3bec05ff6800bdfb14f"
+      },
+      "manifest": {
+        "url": "https://github.com/takos-inc/yurucommu/releases/download/v2.5.4/takosumi-artifact.json",
+        "sha256": "sha256:3b93e389ff0ae76c0cdd7642555aa9831c3b83d82ce43b5e80890c1a64575d26"
+      },
+      "commit": "745e47d45839f6860de061ac8872c11280f4d59b",
+      "seededFrom": "owning publisher exact tag and three-asset readback; review-only source follow-up"
     }
   },
   "edgeV1Artifacts": {
@@ -263,7 +276,8 @@
       },
       "usedByReleases": [
         "v2.5.2",
-        "v2.5.3"
+        "v2.5.3",
+        "v2.5.4"
       ],
       "seededFrom": "live zero-redirect identity readback from https://yurucommu.com/artifacts/edge-v1/v2.5.2/ reconciled against deploy/takoform-edge-v1/variables.tf"
     }
