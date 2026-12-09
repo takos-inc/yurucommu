@@ -72,10 +72,22 @@ with `deploy/takoform-edge-v1/variables.tf` before upload, and reads back the
 manifests and Worker entrypoint with `redirect: "manual"` and
 `accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). Because
 Cloudflare Pages replaces the full directory snapshot on every upload,
-`scripts/release-yurucommu-site.mjs` refuses to deploy a newer version (`> 2.5.2`)
-unless previously published `artifacts/edge-v1/v<version>/` directories are
-supplied via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR` (or until `/artifacts/edge-v1/*`
-moves to an append-only R2 bucket). A failed readback does not trigger a retry.
+`scripts/release-yurucommu-site.mjs` mechanically enforces append-only
+immutability against `release.lock.json` (`edgeV1Artifacts`):
+
+- Any attempt to mutate a previously locked tag's SHA-256 digests fails before
+  upload (`PRE_UPLOAD_FAILURE`).
+- When a future release introduces a new Edge `1.0.0` artifact tag (`v2.5.4+`),
+  every previously locked version (`v2.5.2`, etc.) must be preserved byte-for-byte
+  in staging (via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR`, or digest-pinned origin
+  hydration via `YURUCOMMU_EDGE_V1_HYDRATE_FROM_ORIGIN=1`), verified against
+  `release.lock.json` before upload, and read back after upload.
+- Setting `YURUCOMMU_EDGE_V1_R2_BUCKET=<bucket>` mirrors all staged versions
+  (payloads before manifests) to an append-only R2 backup bucket, skipping
+  identical keys and refusing to overwrite any existing key whose bytes differ,
+  without changing `https://yurucommu.com/artifacts/edge-v1/*` URLs.
+
+A failed readback does not trigger a retry.
 
 The landing page keeps a Takosumi `/install?git=<repository-url>` CTA. Takosumi
 reads the repository's own install manifest after the link opens; this page

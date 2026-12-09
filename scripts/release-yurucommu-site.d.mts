@@ -19,10 +19,29 @@ export const EDGE_V1_HISTORICAL_MANIFEST_PINS: Readonly<
 >;
 export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS: readonly string[];
 
+export type EdgeV1R2MirrorEvidence = {
+  bucket: string;
+  tags: string[];
+  uploaded: number;
+  skippedIdentical: number;
+};
+
+export type EdgeV1R2MirrorObject = {
+  tag: string;
+  relPath: string;
+  key: string;
+  filePath: string;
+  bytes: number;
+  sha256: string;
+  contentType: string;
+  cacheControl: string;
+};
+
 export type EdgeV1SiteArtifactsEvidence = {
   version: string;
   prefix: string;
   preservedTags?: string[];
+  r2Mirror?: EdgeV1R2MirrorEvidence;
   immutableReadbacks?: SiteReadback[];
   publicReadbacks?: SiteReadback[];
 };
@@ -113,7 +132,40 @@ export type SiteProvider = {
     path: string;
     expected: { bytes: number; sha256: string };
   }) => SiteReadback | Promise<SiteReadback>;
+  mirrorToR2?: (input: {
+    bucket: string;
+    tags: string[];
+    objects: EdgeV1R2MirrorObject[];
+  }) =>
+    | void
+    | { uploaded: number; skippedIdentical: number }
+    | Promise<void | { uploaded: number; skippedIdentical: number }>;
 };
+
+export function readLockedEdgeV1Artifacts(
+  repo: string,
+  baselinePins?: Readonly<
+    Record<
+      string,
+      Readonly<{
+        workerManifestSha256: string;
+        schemaManifestSha256: string;
+      }>
+    >
+  >,
+): Record<
+  string,
+  { workerManifestSha256: string; schemaManifestSha256: string }
+>;
+
+export function mirrorEdgeV1ArtifactsToR2(options: {
+  repo?: string;
+  stagingRoot: string;
+  tags: readonly string[];
+  bucket: string;
+  command?: SiteCommand;
+  mirrorHook?: SiteProvider["mirrorToR2"];
+}): Promise<EdgeV1R2MirrorEvidence>;
 
 export function parsePagesDeploymentUrl(result: SiteCommandResult): string;
 
@@ -122,6 +174,8 @@ export function deployYurucommuSite(options: {
   environment: SiteEnvironment;
   includeEdgeV1Artifacts?: boolean;
   preservedEdgeV1ArtifactsDir?: string;
+  hydrateHistoricalFromOrigin?: boolean;
+  r2MirrorBucket?: string;
   historicalManifestPins?: Readonly<
     Record<
       string,

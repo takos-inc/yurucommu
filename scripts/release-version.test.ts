@@ -64,6 +64,16 @@ const releaseLock = JSON.parse(releaseLockSource) as {
       seededFrom: string;
     }
   >;
+  edgeV1Artifacts?: Record<
+    string,
+    {
+      baseUrl: string;
+      workerManifest: { url: string; sha256: string };
+      schemaManifest: { url: string; sha256: string };
+      usedByReleases: string[];
+      seededFrom: string;
+    }
+  >;
 };
 
 function deploymentDefault(
@@ -470,6 +480,33 @@ describe("release version", () => {
       expect(pin.artifact.sha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
       expect(pin.manifest.url).toBe(`${base}/takosumi-artifact.json`);
       expect(pin.manifest.sha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
+    }
+    const edgeV1 = releaseLock.edgeV1Artifacts;
+    expect(edgeV1).toBeDefined();
+    expect(edgeV1?.["v2.5.2"]).toMatchObject({
+      baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+      workerManifest: {
+        url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+        sha256:
+          "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee",
+      },
+      schemaManifest: {
+        url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+        sha256:
+          "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd",
+      },
+    });
+    for (const [tag, entry] of Object.entries(edgeV1 ?? {})) {
+      const expectedBase = `https://yurucommu.com/artifacts/edge-v1/${tag}/`;
+      expect(entry.baseUrl).toBe(expectedBase);
+      expect(entry.workerManifest.url).toBe(
+        `${expectedBase}worker-manifest.json`,
+      );
+      expect(entry.workerManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
+      expect(entry.schemaManifest.url).toBe(
+        `${expectedBase}schema-manifest.json`,
+      );
+      expect(entry.schemaManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
     }
   });
 

@@ -249,5 +249,23 @@
       "commit": "16b2a98b65bb086dadeb5b82a0b63c158e41b9ad",
       "seededFrom": "owning publisher exact tag and three-asset readback; review-only source follow-up"
     }
+  },
+  "edgeV1Artifacts": {
+    "v2.5.2": {
+      "baseUrl": "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+      "workerManifest": {
+        "url": "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+        "sha256": "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee"
+      },
+      "schemaManifest": {
+        "url": "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+        "sha256": "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd"
+      },
+      "usedByReleases": [
+        "v2.5.2",
+        "v2.5.3"
+      ],
+      "seededFrom": "live zero-redirect identity readback from https://yurucommu.com/artifacts/edge-v1/v2.5.2/ reconciled against deploy/takoform-edge-v1/variables.tf"
+    }
   }
 }

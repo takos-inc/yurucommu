@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -47,6 +48,12 @@ export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS = Object.freeze(
   Object.keys(EDGE_V1_HISTORICAL_MANIFEST_PINS),
 );
 const EDGE_V1_ARCHIVE_ENV = "YURUCOMMU_EDGE_V1_ARCHIVE_DIR";
+const EDGE_V1_HYDRATE_ENV = "YURUCOMMU_EDGE_V1_HYDRATE_FROM_ORIGIN";
+const EDGE_V1_R2_BUCKET_ENV = "YURUCOMMU_EDGE_V1_R2_BUCKET";
+const RELEASE_LOCK_PATH = "release.lock.json";
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const R2_BUCKET_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u;
+const EDGE_V1_TAG_PATTERN = /^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$/u;
 const EDGE_V1_MANIFEST_URL_PATTERN = new RegExp(
   `^${PUBLIC_ORIGIN.replaceAll(".", "\\.")}/artifacts/edge-v1/v([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/(worker|schema)-manifest\\.json$`,
   "u",
@@ -204,6 +211,369 @@ function readPinnedEdgeV1Artifacts(repo) {
   };
 }
 
+function edgeV1ContentType(relPath) {
+  if (relPath.endsWith(".json")) return "application/json; charset=utf-8";
+  if (relPath.endsWith(".js")) return "application/javascript; charset=utf-8";
+  if (relPath.endsWith(".sql")) return "application/sql; charset=utf-8";
+  return "application/octet-stream";
+}
+
+/**
+ * Loads the append-only Edge 1.0.0 artifact pin map from `release.lock.json`
+ * (`edgeV1Artifacts`) merged with the built-in baseline pins so historical
+ * published versions can never be silently dropped or overwritten.
+ */
+export function readLockedEdgeV1Artifacts(
+  repo,
+  baselinePins = EDGE_V1_HISTORICAL_MANIFEST_PINS,
+) {
+  const locked = {};
+  for (const [version, pin] of Object.entries(baselinePins)) {
+    locked[version] = {
+      workerManifestSha256: pin.workerManifestSha256,
+      schemaManifestSha256: pin.schemaManifestSha256,
+    };
+  }
+  const lockPath = resolve(repo, RELEASE_LOCK_PATH);
+  if (!existsSync(lockPath)) {
+    return locked;
+  }
+  const parsed = JSON.parse(readFileSync(lockPath, "utf8"));
+  const table = parsed?.edgeV1Artifacts;
+  if (table === undefined) {
+    return locked;
+  }
+  if (table === null || typeof table !== "object" || Array.isArray(table)) {
+    throw new Error(`${RELEASE_LOCK_PATH} edgeV1Artifacts must be an object`);
+  }
+  for (const [tag, entry] of Object.entries(table)) {
+    const match = EDGE_V1_TAG_PATTERN.exec(tag);
+    if (!match) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts contains invalid tag ${tag}`,
+      );
+    }
+    const version = match[1];
+    const expectedBaseUrl = `${PUBLIC_ORIGIN}/artifacts/edge-v1/${tag}/`;
+    const workerUrl = entry?.workerManifest?.url;
+    const workerSha = entry?.workerManifest?.sha256;
+    const schemaUrl = entry?.schemaManifest?.url;
+    const schemaSha = entry?.schemaManifest?.sha256;
+    if (entry?.baseUrl !== expectedBaseUrl) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag}.baseUrl must be ${expectedBaseUrl}`,
+      );
+    }
+    if (workerUrl !== `${expectedBaseUrl}worker-manifest.json`) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag}.workerManifest.url must be ${expectedBaseUrl}worker-manifest.json`,
+      );
+    }
+    if (schemaUrl !== `${expectedBaseUrl}schema-manifest.json`) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag}.schemaManifest.url must be ${expectedBaseUrl}schema-manifest.json`,
+      );
+    }
+    if (!SHA256_PATTERN.test(workerSha ?? "")) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag}.workerManifest.sha256 is invalid`,
+      );
+    }
+    if (!SHA256_PATTERN.test(schemaSha ?? "")) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag}.schemaManifest.sha256 is invalid`,
+      );
+    }
+    const baseline = baselinePins[version];
+    if (
+      baseline &&
+      (workerSha !== baseline.workerManifestSha256 ||
+        schemaSha !== baseline.schemaManifestSha256)
+    ) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts.${tag} mutates locked baseline digest for ${tag}`,
+      );
+    }
+    locked[version] = {
+      workerManifestSha256: workerSha,
+      schemaManifestSha256: schemaSha,
+    };
+  }
+  for (const version of Object.keys(baselinePins)) {
+    const tag = `v${version}`;
+    if (!Object.hasOwn(table, tag)) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} edgeV1Artifacts dropped locked historical version ${tag}`,
+      );
+    }
+  }
+  return locked;
+}
+
+async function fetchDirectIdentityBytes(fetchImpl, url) {
+  const response = await fetchImpl(url, {
+    method: "GET",
+    credentials: "omit",
+    redirect: "manual",
+    headers: { "accept-encoding": "identity" },
+  });
+  if (response.status !== 200 || response.redirected) {
+    throw new Error(
+      `${url} must return direct HTTP 200 without redirects (got HTTP ${response.status})`,
+    );
+  }
+  const encoding = response.headers
+    .get("content-encoding")
+    ?.trim()
+    .toLowerCase();
+  if (encoding && encoding !== "identity") {
+    throw new Error(
+      `${url} returned disallowed content-encoding ${encoding}; Takoserver requires identity`,
+    );
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/**
+ * Downloads a locked historical Edge 1.0.0 artifact version from the public
+ * origin over zero-redirect identity transport and cryptographically verifies
+ * both manifests and every referenced file against the locked SHA-256 digests
+ * before writing into the staging directory.
+ */
+async function hydrateLockedHistoricalVersionFromOrigin({
+  fetchImpl,
+  priorTag,
+  expectedPin,
+  targetDir,
+}) {
+  const baseUrl = `${PUBLIC_ORIGIN}/artifacts/edge-v1/${priorTag}/`;
+  const workerManifestUrl = `${baseUrl}worker-manifest.json`;
+  const schemaManifestUrl = `${baseUrl}schema-manifest.json`;
+  const workerManifestBytes = await fetchDirectIdentityBytes(
+    fetchImpl,
+    workerManifestUrl,
+  );
+  const schemaManifestBytes = await fetchDirectIdentityBytes(
+    fetchImpl,
+    schemaManifestUrl,
+  );
+  const actualWorkerSha = bytesDigest(workerManifestBytes);
+  const actualSchemaSha = bytesDigest(schemaManifestBytes);
+  if (actualWorkerSha !== expectedPin.workerManifestSha256) {
+    throw new Error(
+      `hydrated ${priorTag}/worker-manifest.json sha256 ${actualWorkerSha} does not match locked digest ${expectedPin.workerManifestSha256}`,
+    );
+  }
+  if (actualSchemaSha !== expectedPin.schemaManifestSha256) {
+    throw new Error(
+      `hydrated ${priorTag}/schema-manifest.json sha256 ${actualSchemaSha} does not match locked digest ${expectedPin.schemaManifestSha256}`,
+    );
+  }
+  const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
+  const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
+  mkdirSync(targetDir, { recursive: true });
+  for (const [label, manifest] of [
+    ["worker-manifest.json", workerManifest],
+    ["schema-manifest.json", schemaManifest],
+  ]) {
+    if (!Array.isArray(manifest?.files)) {
+      throw new Error(`hydrated ${priorTag}/${label} is missing files array`);
+    }
+    for (const entry of manifest.files) {
+      if (
+        typeof entry?.path !== "string" ||
+        !entry.path ||
+        entry.path.startsWith("/") ||
+        entry.path.includes("..")
+      ) {
+        throw new Error(
+          `hydrated ${priorTag}/${label} contains unsafe path ${entry?.path}`,
+        );
+      }
+      const expectedFileUrl = `${baseUrl}${entry.path}`;
+      if (entry.url !== expectedFileUrl) {
+        throw new Error(
+          `hydrated ${priorTag}/${label} entry ${entry.path} url ${entry.url} does not match ${expectedFileUrl}`,
+        );
+      }
+      const fileBytes = await fetchDirectIdentityBytes(
+        fetchImpl,
+        expectedFileUrl,
+      );
+      const fileSha = bytesDigest(fileBytes);
+      if (fileSha !== entry.sha256) {
+        throw new Error(
+          `hydrated ${priorTag}/${entry.path} sha256 ${fileSha} does not match manifest digest ${entry.sha256}`,
+        );
+      }
+      const outPath = join(targetDir, entry.path);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, fileBytes);
+    }
+  }
+  writeFileSync(join(targetDir, "worker-manifest.json"), workerManifestBytes);
+  writeFileSync(join(targetDir, "schema-manifest.json"), schemaManifestBytes);
+}
+
+function collectOrderedTagArtifactFiles(artifactParent, tag) {
+  const tagDir = join(artifactParent, tag);
+  const { workerManifest, schemaManifest } = verifyStagedEdgeV1Manifests(
+    tagDir,
+    `${tag}/`,
+  );
+  const orderedRelPaths = [];
+  const seen = new Set();
+  const pushRel = (relPath) => {
+    if (seen.has(relPath)) return;
+    seen.add(relPath);
+    orderedRelPaths.push(relPath);
+  };
+  // Upload payload files before descriptor manifests so any reader observing a
+  // manifest key immediately resolves every referenced object.
+  for (const entry of workerManifest.files) pushRel(entry.path);
+  for (const entry of schemaManifest.files) pushRel(entry.path);
+  pushRel("worker-manifest.json");
+  pushRel("schema-manifest.json");
+  return orderedRelPaths.map((relPath) => {
+    const filePath = join(tagDir, relPath);
+    const bytes = readFileSync(filePath);
+    return {
+      tag,
+      relPath,
+      key: `artifacts/edge-v1/${tag}/${relPath}`,
+      filePath,
+      bytes: bytes.length,
+      sha256: bytesDigest(bytes),
+      contentType: edgeV1ContentType(relPath),
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    };
+  });
+}
+
+function isR2NotFoundFailure(error) {
+  const text = `${error?.message ?? ""}\n${error?.stdout ?? ""}\n${error?.stderr ?? ""}`;
+  return /specified key does not exist|object not found|code:\s*10007|\b404\b/iu.test(
+    text,
+  );
+}
+
+/**
+ * Mirrors all staged Edge 1.0.0 artifact versions to an append-only R2 bucket
+ * without ever overwriting an existing key whose content differs.
+ */
+export async function mirrorEdgeV1ArtifactsToR2({
+  repo = REPO,
+  stagingRoot,
+  tags,
+  bucket,
+  command = defaultRun,
+  mirrorHook,
+}) {
+  if (!R2_BUCKET_PATTERN.test(bucket ?? "")) {
+    throw new Error(`invalid R2 mirror bucket name: ${bucket ?? "<empty>"}`);
+  }
+  const artifactParent = join(stagingRoot, "artifacts", "edge-v1");
+  const objects = [];
+  for (const tag of tags) {
+    objects.push(...collectOrderedTagArtifactFiles(artifactParent, tag));
+  }
+  let uploaded = 0;
+  let skippedIdentical = 0;
+  if (mirrorHook) {
+    const hookResult = await mirrorHook({ bucket, tags: [...tags], objects });
+    if (
+      hookResult &&
+      typeof hookResult === "object" &&
+      typeof hookResult.uploaded === "number" &&
+      typeof hookResult.skippedIdentical === "number"
+    ) {
+      return {
+        bucket,
+        tags: [...tags],
+        uploaded: hookResult.uploaded,
+        skippedIdentical: hookResult.skippedIdentical,
+      };
+    }
+    return {
+      bucket,
+      tags: [...tags],
+      uploaded: objects.length,
+      skippedIdentical: 0,
+    };
+  }
+
+  const probeDir = mkdtempSync(join(tmpdir(), "yurucommu-r2-probe-"));
+  chmodSync(probeDir, 0o700);
+  try {
+    for (let index = 0; index < objects.length; index += 1) {
+      const obj = objects[index];
+      const probePath = join(probeDir, `probe-${index}`);
+      let existingDigest = null;
+      try {
+        await invoke(
+          command,
+          "wrangler",
+          [
+            "r2",
+            "object",
+            "get",
+            `${bucket}/${obj.key}`,
+            "--file",
+            probePath,
+            "--remote",
+          ],
+          { cwd: repo },
+        );
+        existingDigest = bytesDigest(readFileSync(probePath));
+      } catch (error) {
+        if (!isR2NotFoundFailure(error)) {
+          throw error;
+        }
+      } finally {
+        rmSync(probePath, { force: true });
+      }
+
+      if (existingDigest !== null) {
+        if (existingDigest !== obj.sha256) {
+          throw new Error(
+            `refusing to overwrite existing immutable R2 object ${bucket}/${obj.key}: remote sha256 ${existingDigest} differs from staged ${obj.sha256}`,
+          );
+        }
+        skippedIdentical += 1;
+        continue;
+      }
+
+      await invoke(
+        command,
+        "wrangler",
+        [
+          "r2",
+          "object",
+          "put",
+          `${bucket}/${obj.key}`,
+          "--file",
+          obj.filePath,
+          "--content-type",
+          obj.contentType,
+          "--cache-control",
+          obj.cacheControl,
+          "--remote",
+        ],
+        { cwd: repo },
+      );
+      uploaded += 1;
+    }
+  } finally {
+    rmSync(probeDir, { recursive: true, force: true });
+  }
+  return {
+    bucket,
+    tags: [...tags],
+    uploaded,
+    skippedIdentical,
+  };
+}
+
 function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
   const workerManifestBytes = readFileSync(
     join(artifactDir, "worker-manifest.json"),
@@ -252,20 +622,36 @@ async function stageSiteWithEdgeV1Artifacts({
   repo,
   siteRoot,
   command,
+  fetchImpl = fetch,
   stageHook,
   preservedEdgeV1ArtifactsDir,
+  hydrateHistoricalFromOrigin,
   historicalManifestPins = EDGE_V1_HISTORICAL_MANIFEST_PINS,
 }) {
   const pinned = readPinnedEdgeV1Artifacts(repo);
-  const priorEntries = Object.entries(historicalManifestPins).filter(
+  const lockedPins = readLockedEdgeV1Artifacts(repo, historicalManifestPins);
+  const existingLocked = lockedPins[pinned.version];
+  if (
+    existingLocked &&
+    (pinned.workerManifestSha256 !== existingLocked.workerManifestSha256 ||
+      pinned.schemaManifestSha256 !== existingLocked.schemaManifestSha256)
+  ) {
+    throw new Error(
+      `refusing to overwrite locked immutable Edge v1 artifact ${pinned.tag}: ${EDGE_V1_VARIABLES_PATH} digests do not match ${RELEASE_LOCK_PATH}`,
+    );
+  }
+  const priorEntries = Object.entries(lockedPins).filter(
     ([version]) => version !== pinned.version,
   );
   const priorTags = priorEntries.map(([version]) => `v${version}`);
   const archiveDir =
     preservedEdgeV1ArtifactsDir ?? process.env[EDGE_V1_ARCHIVE_ENV]?.trim();
-  if (priorTags.length > 0 && !archiveDir) {
+  const hydrateEnabled =
+    hydrateHistoricalFromOrigin ??
+    process.env[EDGE_V1_HYDRATE_ENV]?.trim() === "1";
+  if (priorTags.length > 0 && !archiveDir && !hydrateEnabled) {
     throw new Error(
-      `refusing to wipe historical Edge v1 artifacts (${priorTags.join(", ")}) on Cloudflare Pages snapshot deploy; supply ${EDGE_V1_ARCHIVE_ENV} containing each prior v<version>/ directory or move /artifacts/edge-v1/* to append-only R2`,
+      `refusing to wipe historical Edge v1 artifacts (${priorTags.join(", ")}) on Cloudflare Pages snapshot deploy; supply ${EDGE_V1_ARCHIVE_ENV} containing each prior v<version>/ directory, set ${EDGE_V1_HYDRATE_ENV}=1 for digest-pinned origin hydration, or move /artifacts/edge-v1/* to append-only R2`,
     );
   }
   const stagingRoot = mkdtempSync(join(tmpdir(), "yurucommu-site-stage-"));
@@ -277,15 +663,27 @@ async function stageSiteWithEdgeV1Artifacts({
     const preservedReadbackFiles = [];
     for (const [priorVersion, expectedPin] of priorEntries) {
       const priorTag = `v${priorVersion}`;
-      const sourceDir = resolve(archiveDir, priorTag);
-      if (!existsSync(sourceDir) || !statSync(sourceDir).isDirectory()) {
+      const targetDir = join(artifactParent, priorTag);
+      const sourceDir = archiveDir ? resolve(archiveDir, priorTag) : null;
+      if (
+        sourceDir &&
+        existsSync(sourceDir) &&
+        statSync(sourceDir).isDirectory()
+      ) {
+        cpSync(sourceDir, targetDir, { recursive: true });
+      } else if (hydrateEnabled) {
+        await hydrateLockedHistoricalVersionFromOrigin({
+          fetchImpl,
+          priorTag,
+          expectedPin,
+          targetDir,
+        });
+      } else {
         throw new Error(
           `missing archived historical Edge v1 artifact directory ${priorTag} under ${archiveDir}; refusing upload that would wipe ${priorTag}`,
         );
       }
-      const targetDir = join(artifactParent, priorTag);
-      cpSync(sourceDir, targetDir, { recursive: true });
-      const { workerManifestBytes, schemaManifestBytes } =
+      const { workerManifestBytes, schemaManifestBytes, workerManifest } =
         verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`);
       const archivedWorkerSha = bytesDigest(workerManifestBytes);
       const archivedSchemaSha = bytesDigest(schemaManifestBytes);
@@ -311,6 +709,17 @@ async function stageSiteWithEdgeV1Artifacts({
           sha256: archivedSchemaSha,
         },
       );
+      const priorWorkerEntry = workerManifest.files[0];
+      if (priorWorkerEntry) {
+        const priorWorkerBytes = readFileSync(
+          join(targetDir, priorWorkerEntry.path),
+        );
+        preservedReadbackFiles.push({
+          path: `/artifacts/edge-v1/${priorTag}/${priorWorkerEntry.path}`,
+          bytes: priorWorkerBytes.length,
+          sha256: priorWorkerEntry.sha256,
+        });
+      }
     }
     const artifactDir = join(artifactParent, pinned.tag);
     if (stageHook) {
@@ -606,6 +1015,8 @@ export async function deployYurucommuSite({
   environment,
   includeEdgeV1Artifacts = false,
   preservedEdgeV1ArtifactsDir,
+  hydrateHistoricalFromOrigin,
+  r2MirrorBucket,
   historicalManifestPins = EDGE_V1_HISTORICAL_MANIFEST_PINS,
   run = defaultRun,
   git,
@@ -643,18 +1054,34 @@ export async function deployYurucommuSite({
     siteDigest = bytesDigest(index);
 
     let uploadRoot = siteRoot;
+    let r2MirrorResult = null;
     if (includeEdgeV1Artifacts) {
       const staged = await stageSiteWithEdgeV1Artifacts({
         repo,
         siteRoot,
         command,
+        fetchImpl,
         stageHook: provider.stageEdgeV1Artifacts,
         preservedEdgeV1ArtifactsDir,
+        hydrateHistoricalFromOrigin,
         historicalManifestPins,
       });
       stagingRoot = staged.stagingRoot;
       stagedArtifacts = staged.artifacts;
       uploadRoot = stagingRoot;
+
+      const mirrorBucket =
+        r2MirrorBucket ?? process.env[EDGE_V1_R2_BUCKET_ENV]?.trim();
+      if (mirrorBucket) {
+        r2MirrorResult = await mirrorEdgeV1ArtifactsToR2({
+          repo,
+          stagingRoot,
+          tags: [...stagedArtifacts.preservedTags, stagedArtifacts.tag],
+          bucket: mirrorBucket,
+          command,
+          mirrorHook: provider.mirrorToR2,
+        });
+      }
     }
 
     const uploadArgs = [
@@ -730,6 +1157,7 @@ export async function deployYurucommuSite({
         ...(stagedArtifacts.preservedTags.length > 0
           ? { preservedTags: stagedArtifacts.preservedTags }
           : {}),
+        ...(r2MirrorResult ? { r2Mirror: r2MirrorResult } : {}),
         immutableReadbacks: immutableArtifacts,
         ...(environment === "production"
           ? { publicReadbacks: publicArtifacts }
