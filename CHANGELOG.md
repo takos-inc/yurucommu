@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 2.5.3 - 2026-12-09
+
+- Add `deploy/takoform-edge-v1`, a portable Takoform Edge `1.0.0` OpenTofu
+  module (`takos-inc/edge` `~> 1.0`) with `apiVersion: "takosumi.com/v2.6"`
+  output-backed Accounts OIDC (`originOutput: "launch_url"`), write-only
+  runtime secrets, and direct HTTP 200 static artifact staging via
+  `bun run deploy -- yurucommu-site`.
+- Point `yurucommu.com` install CTAs and `.well-known/tcs.json` to the
+  canonical `takos-inc/yurucommu` repository and `deploy/takoform-edge-v1`
+  module.
+- Retain the already-published immutable `v2.5.2` Edge `1.0.0` artifact pins
+  at `https://yurucommu.com/artifacts/edge-v1/v2.5.2/`; database migrations are
+  unchanged.
+
 ## 2.5.2 - 2026-11-17
 
 - Derive the Cloudflare Worker name from the chosen workers.dev public URL
