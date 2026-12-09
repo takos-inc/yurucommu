@@ -1179,7 +1179,7 @@ describe("immutable GitHub release guard", () => {
     expect(result.stderr).toContain("does not name the canonical repository");
   });
 
-  test("rejects invalid, missing, duplicate --ci-run flags and unknown release flags fail-closed", async () => {
+  test("rejects invalid, missing, overflowing, duplicate --ci-run flags, conflicting --dry-run/--execute, and unknown release flags fail-closed", async () => {
     for (const badArgs of [
       ["--ci-run"],
       ["--ci-run="],
@@ -1188,8 +1188,11 @@ describe("immutable GitHub release guard", () => {
       ["--ci-run", "012345"],
       ["--ci-run", "123abc"],
       ["--ci-run", "123/jobs"],
+      ["--ci-run", "9007199254740992"],
+      ["--ci-run", "9999999999999999999"],
       ["--ci-run", "48385180472", "--ci-run", "48385180473"],
       ["--ci-run=48385180472", "--ci-run=48385180472"],
+      ["--dry-run"],
       ["--skip-check"],
     ]) {
       const result = await createReleaseHarness({
@@ -1203,7 +1206,7 @@ describe("immutable GitHub release guard", () => {
     }
   });
 
-  test("fails closed on mismatched head_sha, wrong workflowPath, non-success run, PR event, fork repo, or failed/missing quality job", async () => {
+  test("fails closed on mismatched head_sha, wrong workflowPath, non-success run, non-push/wrong-branch, missing/fork head_repository, or invalid quality job", async () => {
     const runId = "48385180472";
     const validRun = (overrides: Record<string, unknown> = {}) =>
       JSON.stringify({
@@ -1224,6 +1227,7 @@ describe("immutable GitHub release guard", () => {
         total_count: 1,
         jobs: [
           {
+            run_id: Number(runId),
             name: "quality",
             status: "completed",
             conclusion: "success",
@@ -1294,10 +1298,34 @@ describe("immutable GitHub release guard", () => {
         expectedError: "did not succeed",
       },
       {
-        label: "pull_request event",
+        label: "pull_request event on main",
         run: validRun({ event: "pull_request", head_branch: "main" }),
         jobs: validJobs(),
-        expectedError: "exact-commit push/main attestation",
+        expectedError: 'must be a push run on branch "main"',
+      },
+      {
+        label: "workflow_dispatch event on main",
+        run: validRun({ event: "workflow_dispatch", head_branch: "main" }),
+        jobs: validJobs(),
+        expectedError: 'must be a push run on branch "main"',
+      },
+      {
+        label: "push event on non-main branch",
+        run: validRun({ event: "push", head_branch: "feature/x" }),
+        jobs: validJobs(),
+        expectedError: 'must be a push run on branch "main"',
+      },
+      {
+        label: "omitted head_repository",
+        run: validRun({ head_repository: undefined }),
+        jobs: validJobs(),
+        expectedError: "head repository",
+      },
+      {
+        label: "null head_repository",
+        run: validRun({ head_repository: null }),
+        jobs: validJobs(),
+        expectedError: "head repository",
       },
       {
         label: "fork head_repository",
@@ -1308,16 +1336,22 @@ describe("immutable GitHub release guard", () => {
         expectedError: "head repository",
       },
       {
-        label: "non-push non-main run",
-        run: validRun({ event: "schedule", head_branch: "feature/x" }),
-        jobs: validJobs(),
-        expectedError: "push or main-branch run",
-      },
-      {
         label: "failed quality job",
         run: validRun(),
         jobs: validJobs({ conclusion: "failure" }),
         expectedError: "job quality did not succeed",
+      },
+      {
+        label: "mismatched quality job run_id",
+        run: validRun(),
+        jobs: validJobs({ run_id: 999999 }),
+        expectedError: "job quality run_id",
+      },
+      {
+        label: "missing quality job run_id",
+        run: validRun(),
+        jobs: validJobs({ run_id: undefined }),
+        expectedError: "job quality run_id",
       },
       {
         label: "wrong quality job head_sha",
@@ -1332,6 +1366,7 @@ describe("immutable GitHub release guard", () => {
           total_count: 1,
           jobs: [
             {
+              run_id: Number(runId),
               name: "other",
               status: "completed",
               conclusion: "success",
@@ -1363,7 +1398,24 @@ describe("immutable GitHub release guard", () => {
           total_count: 50,
           jobs: JSON.parse(validJobs()).jobs,
         }),
-        expectedError: "truncated",
+        expectedError: "total_count",
+      },
+      {
+        label: "missing total_count",
+        run: validRun(),
+        jobs: JSON.stringify({
+          jobs: JSON.parse(validJobs()).jobs,
+        }),
+        expectedError: "total_count",
+      },
+      {
+        label: "non-integer total_count",
+        run: validRun(),
+        jobs: JSON.stringify({
+          total_count: "1",
+          jobs: JSON.parse(validJobs()).jobs,
+        }),
+        expectedError: "total_count",
       },
       {
         label: "API error on run lookup",
@@ -1417,6 +1469,7 @@ describe("immutable GitHub release guard", () => {
       total_count: 1,
       jobs: [
         {
+          run_id: Number(runId),
           name: "quality",
           status: "completed",
           conclusion: "success",

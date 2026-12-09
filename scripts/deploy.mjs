@@ -235,7 +235,7 @@ const CONTRACT = {
         "independent-review":
           "before publishing the authentication-enforcement artifact, requires independent review of the exact commit, required secret custody and regression/native/CI evidence; publication does not authorize any consumer installation or live secret change",
         provenance:
-          "refuses a dirty, detached, or unpushed worktree; requires origin to fetch from and push to the canonical github.com repository with one URL each; requires main for publication and rechecks the origin URLs and fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check` once (or consumes an optional --ci-run <numeric-run-id> exact-commit attestation verified via GitHub API for .github/workflows/ci.yml and its completed successful quality job running bun run check on the exact pushed commit, while still running `bun run build:worker`); builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 (and any verified CI run attestation) in the release manifest/receipt; and projects the exact version's checked-in CHANGELOG.md section into Release notes",
+          "refuses a dirty, detached, or unpushed worktree; requires origin to fetch from and push to the canonical github.com repository with one URL each; requires main for publication and rechecks the origin URLs and fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check` once (or consumes an optional --ci-run <numeric-run-id> exact-commit attestation verified via GitHub API for .github/workflows/ci.yml and its completed successful quality job running bun run check on the exact pushed commit, while still running `bun run build:worker`); builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 in the release manifest (and any verified CI run attestation in the release receipt); and projects the exact version's checked-in CHANGELOG.md section into Release notes",
         "post-conditions":
           "derives the prerelease lane from the SemVer suffix and creates prereleases with --prerelease --latest=false; reads the create-only tag and GitHub Release back, requires the tag to resolve to the source commit, isImmutable:true, the exact expected isPrerelease boolean, and exactly three unique expected assets; downloads all three assets, requires their exact SHA-256 digests, and boots the downloaded Worker in workerd with runtime-native DB/KV/MEDIA/queue bindings; after the unchanged PUBLISHED stdout receipt emits a bounded review-only source-follow-up record on stderr from that same call, binding ledger/site suggestions to exact local committed preimages without writing source or consumer pins",
         reversal:
@@ -634,9 +634,16 @@ function parseWorkerReleaseArgs(argv) {
       }
       const rawValue =
         arg === "--ci-run" ? argv[++i] : arg.slice("--ci-run=".length);
-      if (typeof rawValue !== "string" || !CI_RUN_ID_PATTERN.test(rawValue)) {
+      const parsed =
+        typeof rawValue === "string" ? Number(rawValue) : Number.NaN;
+      if (
+        typeof rawValue !== "string" ||
+        !CI_RUN_ID_PATTERN.test(rawValue) ||
+        !Number.isSafeInteger(parsed) ||
+        String(parsed) !== rawValue
+      ) {
         die(
-          `PRE_UPLOAD_FAILURE: --ci-run requires a positive integer GitHub Actions run ID, got ${JSON.stringify(rawValue ?? "")}`,
+          `PRE_UPLOAD_FAILURE: --ci-run requires a positive safe-integer GitHub Actions run ID, got ${JSON.stringify(rawValue ?? "")}`,
         );
       }
       ciRunId = rawValue;
@@ -647,7 +654,7 @@ function parseWorkerReleaseArgs(argv) {
     );
   }
   if (sawExecute && sawDryRun) {
-    die("choose exactly one of --dry-run or --execute");
+    die("PRE_UPLOAD_FAILURE: choose exactly one of --dry-run or --execute");
   }
   return { execute, ciRunId };
 }
@@ -672,7 +679,7 @@ function readGhApiJson(endpoint, label) {
   }
 }
 
-function verifyExactCommitCiAttestation(runId, commit) {
+function verifyExactCommitCiAttestation(runId, commit, branch) {
   const runEndpoint = `repos/${R.repository}/actions/runs/${runId}`;
   const jobsEndpoint = `repos/${R.repository}/actions/runs/${runId}/jobs`;
   const expectedHtmlUrl = `${RELEASE_REPOSITORY_URL}/actions/runs/${runId}`;
@@ -697,12 +704,9 @@ function verifyExactCommitCiAttestation(runId, commit) {
       `PRE_UPLOAD_FAILURE: CI run ${runId} belongs to repository ${JSON.stringify(workflowRun.repository?.full_name ?? "<missing>")}, expected ${R.repository}`,
     );
   }
-  if (
-    workflowRun.head_repository?.full_name !== undefined &&
-    workflowRun.head_repository.full_name !== R.repository
-  ) {
+  if (workflowRun.head_repository?.full_name !== R.repository) {
     die(
-      `PRE_UPLOAD_FAILURE: CI run ${runId} head repository ${JSON.stringify(workflowRun.head_repository.full_name)} does not match ${R.repository}`,
+      `PRE_UPLOAD_FAILURE: CI run ${runId} head repository ${JSON.stringify(workflowRun.head_repository?.full_name ?? "<missing>")} does not match ${R.repository}`,
     );
   }
   if (workflowRun.html_url !== expectedHtmlUrl) {
@@ -728,17 +732,9 @@ function verifyExactCommitCiAttestation(runId, commit) {
       `PRE_UPLOAD_FAILURE: CI run ${runId} workflow path ${JSON.stringify(workflowRun.path ?? "<missing>")} does not match ${R.ciWorkflowPath}`,
     );
   }
-  if (
-    workflowRun.event === "pull_request" ||
-    workflowRun.event === "pull_request_target"
-  ) {
+  if (workflowRun.event !== "push" || workflowRun.head_branch !== branch) {
     die(
-      `PRE_UPLOAD_FAILURE: CI run ${runId} event ${JSON.stringify(workflowRun.event)} is not an exact-commit push/main attestation`,
-    );
-  }
-  if (workflowRun.event !== "push" && workflowRun.head_branch !== "main") {
-    die(
-      `PRE_UPLOAD_FAILURE: CI run ${runId} must be a push or main-branch run (event=${JSON.stringify(workflowRun.event)}, head_branch=${JSON.stringify(workflowRun.head_branch)})`,
+      `PRE_UPLOAD_FAILURE: CI run ${runId} must be a push run on branch ${JSON.stringify(branch)} (event=${JSON.stringify(workflowRun.event)}, head_branch=${JSON.stringify(workflowRun.head_branch)})`,
     );
   }
 
@@ -750,11 +746,12 @@ function verifyExactCommitCiAttestation(runId, commit) {
     );
   }
   if (
-    typeof jobsPayload.total_count === "number" &&
-    jobsPayload.total_count > jobs.length
+    typeof jobsPayload.total_count !== "number" ||
+    !Number.isInteger(jobsPayload.total_count) ||
+    jobsPayload.total_count !== jobs.length
   ) {
     die(
-      `PRE_UPLOAD_FAILURE: CI run ${runId} jobs response was truncated (${jobs.length}/${jobsPayload.total_count})`,
+      `PRE_UPLOAD_FAILURE: CI run ${runId} jobs total_count ${JSON.stringify(jobsPayload.total_count)} does not match returned jobs length ${jobs.length}`,
     );
   }
   const qualityJobs = jobs.filter((job) => job?.name === R.ciJobName);
@@ -764,6 +761,11 @@ function verifyExactCommitCiAttestation(runId, commit) {
     );
   }
   const qualityJob = qualityJobs[0];
+  if (String(qualityJob.run_id ?? "") !== runId) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} job ${R.ciJobName} run_id ${JSON.stringify(qualityJob.run_id ?? "<missing>")} does not match requested --ci-run ${runId}`,
+    );
+  }
   if (
     qualityJob.status !== "completed" ||
     qualityJob.conclusion !== "success"
@@ -825,7 +827,7 @@ function publishWorkerRelease() {
     process.stdout.write(
       `\n==> verify exact-commit CI attestation (--ci-run ${ciRunId})\n`,
     );
-    ciAttestation = verifyExactCommitCiAttestation(ciRunId, commit);
+    ciAttestation = verifyExactCommitCiAttestation(ciRunId, commit, branch);
     process.stdout.write("\n==> bun run build:worker\n");
     execFileSync("bun", ["run", "build:worker"], {
       cwd: repo,
