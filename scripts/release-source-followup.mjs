@@ -153,7 +153,9 @@ function proposal(published, source) {
       const before = match[1];
       const url = new URL(before.replaceAll("&amp;", "&"));
       const keys = [...url.searchParams.keys()];
+      const hasRef = url.searchParams.has("ref");
       const ref = url.searchParams.get("ref");
+      const allowedKeys = hasRef ? ["git", "ref", "path"] : ["git", "path"];
       if (
         totalLinks > 64 ||
         url.origin !== "https://app.takosumi.com" ||
@@ -161,9 +163,9 @@ function proposal(published, source) {
         url.username !== "" ||
         url.password !== "" ||
         url.hash !== "" ||
-        keys.length !== 3 ||
-        new Set(keys).size !== 3 ||
-        keys.some((key) => !["git", "ref", "path"].includes(key)) ||
+        keys.length !== allowedKeys.length ||
+        new Set(keys).size !== allowedKeys.length ||
+        keys.some((key) => !allowedKeys.includes(key)) ||
         ![
           RELEASE_REPOSITORY_URL,
           `${RELEASE_REPOSITORY_URL}.git`,
@@ -171,12 +173,11 @@ function proposal(published, source) {
           `${LEGACY_REPOSITORY_URL}.git`,
         ].includes(url.searchParams.get("git")) ||
         url.searchParams.get("path") !== source.modulePath ||
-        ref === null ||
-        !COMMIT.test(ref)
+        (hasRef && (ref === null || !COMMIT.test(ref)))
       ) {
         return unavailable("INSTALL_LINK_IDENTITY_MISMATCH");
       }
-      if (ref === published.commit) continue;
+      if (!hasRef || ref === published.commit) continue;
       const field = /([?&](?:amp;)?ref=)[0-9a-f]{40}(?=&|$)/gu;
       if ([...before.matchAll(field)].length !== 1) {
         return unavailable("INSTALL_LINK_IDENTITY_MISMATCH");

@@ -473,7 +473,7 @@ describe("small yurucommu Pages publisher", () => {
       expect(uploads).toBe(0);
     }));
 
-  test("preserves archived historical Edge 1.0.0 artifact versions alongside a newer release", () =>
+  test("preserves archived historical Edge 1.0.0 artifact versions alongside a newer release and verifies pinned digests + readbacks", () =>
     cleanFixture(async ({ repo, index }) => {
       const oldWorker = Buffer.from(
         "export default { fetch() { return new Response('2.5.2'); } };\n",
@@ -541,11 +541,36 @@ describe("small yurucommu Pages publisher", () => {
         `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
       );
 
+      // Default historicalManifestPins carries real v2.5.2 SHA-256 digests, so
+      // a synthetic archive with mismatched digests must fail BEFORE upload.
+      let blockedUploads = 0;
+      const tamperFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        preservedEdgeV1ArtifactsDir: archiveRoot,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          upload: async () => {
+            blockedUploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(tamperFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(tamperFailure.message).toContain(
+        "does not match pinned historical digest",
+      );
+      expect(blockedUploads).toBe(0);
+
       const served = new Map<string, Buffer>([
         ["/", index],
         ["/artifacts/edge-v1/v2.5.3/worker-manifest.json", newWorkerManifest],
         ["/artifacts/edge-v1/v2.5.3/schema-manifest.json", newSchemaManifest],
         ["/artifacts/edge-v1/v2.5.3/yurucommu-worker.js", newWorker],
+        ["/artifacts/edge-v1/v2.5.2/worker-manifest.json", oldWorkerManifest],
+        ["/artifacts/edge-v1/v2.5.2/schema-manifest.json", oldSchemaManifest],
       ]);
 
       const result = await deployYurucommuSite({
@@ -553,6 +578,12 @@ describe("small yurucommu Pages publisher", () => {
         environment: "integration",
         includeEdgeV1Artifacts: true,
         preservedEdgeV1ArtifactsDir: archiveRoot,
+        historicalManifestPins: {
+          "2.5.2": {
+            workerManifestSha256: resultDigest(oldWorkerManifest),
+            schemaManifestSha256: resultDigest(oldSchemaManifest),
+          },
+        },
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
@@ -605,6 +636,15 @@ describe("small yurucommu Pages publisher", () => {
       expect(result.status).toBe("PUBLISHED");
       expect(result.edgeV1Artifacts?.version).toBe("2.5.3");
       expect(result.edgeV1Artifacts?.preservedTags).toEqual(["v2.5.2"]);
+      expect(
+        result.edgeV1Artifacts?.immutableReadbacks?.map((r) => r.path),
+      ).toEqual([
+        "/artifacts/edge-v1/v2.5.3/worker-manifest.json",
+        "/artifacts/edge-v1/v2.5.3/schema-manifest.json",
+        "/artifacts/edge-v1/v2.5.3/yurucommu-worker.js",
+        "/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+        "/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+      ]);
     }));
 });
 

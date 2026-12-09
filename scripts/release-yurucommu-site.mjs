@@ -24,16 +24,33 @@ const EDGE_V1_VARIABLES_PATH = "deploy/takoform-edge-v1/variables.tf";
 const EDGE_V1_PREPARE_SCRIPT = "scripts/prepare-takoform-edge-v1-artifacts.ts";
 /**
  * Published immutable Edge 1.0.0 artifact versions hosted under
- * `https://yurucommu.com/artifacts/edge-v1/v<version>/`.
+ * `https://yurucommu.com/artifacts/edge-v1/v<version>/` and their pinned
+ * manifest SHA-256 digests.
  *
  * Cloudflare Pages deploys replace the entire uploaded directory snapshot.
- * Until `/artifacts/edge-v1/*` is backed by an append-only R2 bucket, every
- * future release (`> 2.5.2`) must carry all previously published versions in
+ * Until `/artifacts/edge-v1/*` is backed by an append-only R2 bucket, any
+ * deploy whose active `deploy/takoform-edge-v1/variables.tf` moves past a
+ * previously published artifact version must carry all historical versions in
  * the staging directory (via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR` /
- * `preservedEdgeV1ArtifactsDir`) rather than wiping them on upload.
+ * `preservedEdgeV1ArtifactsDir`), verify their pinned manifest SHA-256 digests
+ * before upload, and verify them on post-upload readback.
  */
-export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS = Object.freeze(["2.5.2"]);
+export const EDGE_V1_HISTORICAL_MANIFEST_PINS = Object.freeze({
+  "2.5.2": Object.freeze({
+    workerManifestSha256:
+      "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee",
+    schemaManifestSha256:
+      "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd",
+  }),
+});
+export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS = Object.freeze(
+  Object.keys(EDGE_V1_HISTORICAL_MANIFEST_PINS),
+);
 const EDGE_V1_ARCHIVE_ENV = "YURUCOMMU_EDGE_V1_ARCHIVE_DIR";
+const EDGE_V1_MANIFEST_URL_PATTERN = new RegExp(
+  `^${PUBLIC_ORIGIN.replaceAll(".", "\\.")}/artifacts/edge-v1/v([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/(worker|schema)-manifest\\.json$`,
+  "u",
+);
 const ENVIRONMENTS = new Set(["integration", "production"]);
 const IMMUTABLE_HOST = new RegExp(
   `^[a-z0-9-]+\\.${PROJECT}\\.pages\\.dev$`,
@@ -120,12 +137,6 @@ function terraformStringDefault(source, variable) {
 }
 
 function readPinnedEdgeV1Artifacts(repo) {
-  const pkg = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8"));
-  const version = typeof pkg?.version === "string" ? pkg.version.trim() : "";
-  if (!version) throw new Error("package.json version is missing");
-  const tag = `v${version}`;
-  const prefix = `/artifacts/edge-v1/${tag}/`;
-  const baseUrl = `${PUBLIC_ORIGIN}${prefix}`;
   const varsSource = readFileSync(
     resolve(repo, EDGE_V1_VARIABLES_PATH),
     "utf8",
@@ -146,16 +157,31 @@ function readPinnedEdgeV1Artifacts(repo) {
     varsSource,
     "schema_manifest_sha256",
   );
-  if (workerManifestUrl !== `${baseUrl}worker-manifest.json`) {
+  const workerMatch = EDGE_V1_MANIFEST_URL_PATTERN.exec(
+    workerManifestUrl ?? "",
+  );
+  const schemaMatch = EDGE_V1_MANIFEST_URL_PATTERN.exec(
+    schemaManifestUrl ?? "",
+  );
+  if (workerMatch?.[2] !== "worker") {
     throw new Error(
-      `${EDGE_V1_VARIABLES_PATH} worker_manifest_url is ${workerManifestUrl ?? "<missing>"}, expected ${baseUrl}worker-manifest.json`,
+      `${EDGE_V1_VARIABLES_PATH} worker_manifest_url is ${workerManifestUrl ?? "<missing>"}, expected ${PUBLIC_ORIGIN}/artifacts/edge-v1/v<version>/worker-manifest.json`,
     );
   }
-  if (schemaManifestUrl !== `${baseUrl}schema-manifest.json`) {
+  if (schemaMatch?.[2] !== "schema") {
     throw new Error(
-      `${EDGE_V1_VARIABLES_PATH} schema_manifest_url is ${schemaManifestUrl ?? "<missing>"}, expected ${baseUrl}schema-manifest.json`,
+      `${EDGE_V1_VARIABLES_PATH} schema_manifest_url is ${schemaManifestUrl ?? "<missing>"}, expected ${PUBLIC_ORIGIN}/artifacts/edge-v1/v<version>/schema-manifest.json`,
     );
   }
+  const version = workerMatch[1];
+  if (schemaMatch[1] !== version) {
+    throw new Error(
+      `${EDGE_V1_VARIABLES_PATH} schema_manifest_url version v${schemaMatch[1]} does not match worker_manifest_url version v${version}`,
+    );
+  }
+  const tag = `v${version}`;
+  const prefix = `/artifacts/edge-v1/${tag}/`;
+  const baseUrl = `${PUBLIC_ORIGIN}${prefix}`;
   if (!SHA256_PATTERN.test(workerManifestSha256 ?? "")) {
     throw new Error(
       `${EDGE_V1_VARIABLES_PATH} worker_manifest_sha256 is invalid`,
@@ -228,11 +254,13 @@ async function stageSiteWithEdgeV1Artifacts({
   command,
   stageHook,
   preservedEdgeV1ArtifactsDir,
+  historicalManifestPins = EDGE_V1_HISTORICAL_MANIFEST_PINS,
 }) {
   const pinned = readPinnedEdgeV1Artifacts(repo);
-  const priorTags = EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS.filter(
-    (version) => version !== pinned.version,
-  ).map((version) => `v${version}`);
+  const priorEntries = Object.entries(historicalManifestPins).filter(
+    ([version]) => version !== pinned.version,
+  );
+  const priorTags = priorEntries.map(([version]) => `v${version}`);
   const archiveDir =
     preservedEdgeV1ArtifactsDir ?? process.env[EDGE_V1_ARCHIVE_ENV]?.trim();
   if (priorTags.length > 0 && !archiveDir) {
@@ -246,7 +274,9 @@ async function stageSiteWithEdgeV1Artifacts({
     cpSync(siteRoot, stagingRoot, { recursive: true });
     const artifactParent = join(stagingRoot, "artifacts", "edge-v1");
     mkdirSync(artifactParent, { recursive: true });
-    for (const priorTag of priorTags) {
+    const preservedReadbackFiles = [];
+    for (const [priorVersion, expectedPin] of priorEntries) {
+      const priorTag = `v${priorVersion}`;
       const sourceDir = resolve(archiveDir, priorTag);
       if (!existsSync(sourceDir) || !statSync(sourceDir).isDirectory()) {
         throw new Error(
@@ -255,7 +285,32 @@ async function stageSiteWithEdgeV1Artifacts({
       }
       const targetDir = join(artifactParent, priorTag);
       cpSync(sourceDir, targetDir, { recursive: true });
-      verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`);
+      const { workerManifestBytes, schemaManifestBytes } =
+        verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`);
+      const archivedWorkerSha = bytesDigest(workerManifestBytes);
+      const archivedSchemaSha = bytesDigest(schemaManifestBytes);
+      if (archivedWorkerSha !== expectedPin.workerManifestSha256) {
+        throw new Error(
+          `archived ${priorTag}/worker-manifest.json sha256 ${archivedWorkerSha} does not match pinned historical digest ${expectedPin.workerManifestSha256}`,
+        );
+      }
+      if (archivedSchemaSha !== expectedPin.schemaManifestSha256) {
+        throw new Error(
+          `archived ${priorTag}/schema-manifest.json sha256 ${archivedSchemaSha} does not match pinned historical digest ${expectedPin.schemaManifestSha256}`,
+        );
+      }
+      preservedReadbackFiles.push(
+        {
+          path: `/artifacts/edge-v1/${priorTag}/worker-manifest.json`,
+          bytes: workerManifestBytes.length,
+          sha256: archivedWorkerSha,
+        },
+        {
+          path: `/artifacts/edge-v1/${priorTag}/schema-manifest.json`,
+          bytes: schemaManifestBytes.length,
+          sha256: archivedSchemaSha,
+        },
+      );
     }
     const artifactDir = join(artifactParent, pinned.tag);
     if (stageHook) {
@@ -326,6 +381,7 @@ async function stageSiteWithEdgeV1Artifacts({
         sha256: firstMigration.sha256,
       });
     }
+    readbackFiles.push(...preservedReadbackFiles);
 
     return {
       stagingRoot,
@@ -550,6 +606,7 @@ export async function deployYurucommuSite({
   environment,
   includeEdgeV1Artifacts = false,
   preservedEdgeV1ArtifactsDir,
+  historicalManifestPins = EDGE_V1_HISTORICAL_MANIFEST_PINS,
   run = defaultRun,
   git,
   fetchImpl = fetch,
@@ -593,6 +650,7 @@ export async function deployYurucommuSite({
         command,
         stageHook: provider.stageEdgeV1Artifacts,
         preservedEdgeV1ArtifactsDir,
+        historicalManifestPins,
       });
       stagingRoot = staged.stagingRoot;
       stagedArtifacts = staged.artifacts;

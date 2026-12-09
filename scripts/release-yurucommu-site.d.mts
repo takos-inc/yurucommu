@@ -8,6 +8,15 @@ export type SiteReadback = {
   sha256: string;
 };
 
+export const EDGE_V1_HISTORICAL_MANIFEST_PINS: Readonly<
+  Record<
+    string,
+    Readonly<{
+      workerManifestSha256: string;
+      schemaManifestSha256: string;
+    }>
+  >
+>;
 export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS: readonly string[];
 
 export type EdgeV1SiteArtifactsEvidence = {
@@ -113,6 +122,15 @@ export function deployYurucommuSite(options: {
   environment: SiteEnvironment;
   includeEdgeV1Artifacts?: boolean;
   preservedEdgeV1ArtifactsDir?: string;
+  historicalManifestPins?: Readonly<
+    Record<
+      string,
+      Readonly<{
+        workerManifestSha256: string;
+        schemaManifestSha256: string;
+      }>
+    >
+  >;
   run?: SiteCommand;
   git?: (args: string[]) => SiteCommandResult | Promise<SiteCommandResult>;
   fetchImpl?: SiteFetch;

@@ -410,4 +410,48 @@ describe("publisher source follow-up", () => {
     expect(result?.status).toBe("SOURCE_FOLLOWUP_UNAVAILABLE");
     expect(result?.reason).toBe("OUTPUT_LIMIT");
   });
+
+  test("accepts unpinned 2-key (git, path) site install links without spurious mismatch", () => {
+    const unpinnedHref =
+      "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1";
+    const input: ReleaseFollowupSource = {
+      ...source(),
+      modulePath: "deploy/takoform-edge-v1",
+      site: `<a href="${unpinnedHref}">one</a><a href="${unpinnedHref}">two</a>\n`,
+      siteSource: `<a href="${unpinnedHref}">one</a><a href="${unpinnedHref}">two</a>\n`,
+    };
+    const { result } = report(published, input);
+    expect(result?.status).toBe("SOURCE_CHANGES_PROPOSED");
+    expect(result?.changes?.map((change) => change.path)).toEqual([
+      "release.lock.json",
+    ]);
+
+    const row = result!.changes![0]!.value;
+    const followed = report(published, {
+      ...input,
+      ledger: JSON.stringify({
+        ...JSON.parse(input.ledger),
+        releases: {
+          ...JSON.parse(input.ledger).releases,
+          [tag]: row,
+        },
+      }),
+    }).result;
+    expect(followed?.status).toBe("ALREADY_FOLLOWED");
+    expect(followed?.changes).toEqual([]);
+
+    // Malformed ref= or wrong path still fail closed with INSTALL_LINK_IDENTITY_MISMATCH.
+    for (const badHref of [
+      `${unpinnedHref}&ref=`,
+      `${unpinnedHref}&ref=main`,
+      unpinnedHref.replace("deploy%2Ftakoform-edge-v1", "deploy%2Ftakoform"),
+    ]) {
+      const bad = report(published, {
+        ...input,
+        site: `<a href="${badHref}">bad</a>\n`,
+      }).result;
+      expect(bad?.status).toBe("SOURCE_FOLLOWUP_UNAVAILABLE");
+      expect(bad?.reason).toBe("INSTALL_LINK_IDENTITY_MISMATCH");
+    }
+  });
 });
