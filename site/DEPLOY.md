@@ -70,8 +70,12 @@ temporary upload directory under `/artifacts/edge-v1/v<package-version>/`
 without committing generated Worker bundles to Git, verifies SHA-256 agreement
 with `deploy/takoform-edge-v1/variables.tf` before upload, and reads back the
 manifests and Worker entrypoint with `redirect: "manual"` and
-`accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). A failed
-readback does not trigger a retry.
+`accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). Because
+Cloudflare Pages replaces the full directory snapshot on every upload,
+`scripts/release-yurucommu-site.mjs` refuses to deploy a newer version (`> 2.5.2`)
+unless previously published `artifacts/edge-v1/v<version>/` directories are
+supplied via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR` (or until `/artifacts/edge-v1/*`
+moves to an append-only R2 bucket). A failed readback does not trigger a retry.
 
 The landing page keeps a Takosumi `/install?git=<repository-url>` CTA. Takosumi
 reads the repository's own install manifest after the link opens; this page

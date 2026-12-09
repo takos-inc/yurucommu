@@ -8,9 +8,12 @@ export type SiteReadback = {
   sha256: string;
 };
 
+export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS: readonly string[];
+
 export type EdgeV1SiteArtifactsEvidence = {
   version: string;
   prefix: string;
+  preservedTags?: string[];
   immutableReadbacks?: SiteReadback[];
   publicReadbacks?: SiteReadback[];
 };
@@ -109,6 +112,7 @@ export function deployYurucommuSite(options: {
   repo?: string;
   environment: SiteEnvironment;
   includeEdgeV1Artifacts?: boolean;
+  preservedEdgeV1ArtifactsDir?: string;
   run?: SiteCommand;
   git?: (args: string[]) => SiteCommandResult | Promise<SiteCommandResult>;
   fetchImpl?: SiteFetch;

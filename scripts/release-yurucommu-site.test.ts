@@ -433,6 +433,179 @@ describe("small yurucommu Pages publisher", () => {
       expect(failure.message).toContain("does not match pinned");
       expect(uploads).toBe(0);
     }));
+
+  test("refuses a newer Edge 1.0.0 release before upload if historical v2.5.2 artifacts would be wiped", () =>
+    cleanFixture(async ({ repo }) => {
+      const workerManifest = Buffer.from(
+        JSON.stringify({ entrypoint: "yurucommu-worker.js", files: [] }) + "\n",
+      );
+      const schemaManifest = Buffer.from(JSON.stringify({ files: [] }) + "\n");
+      await writeFile(
+        join(repo, "package.json"),
+        JSON.stringify({ version: "2.5.3" }),
+      );
+      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+      );
+
+      let uploads = 0;
+      const failure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        preservedEdgeV1ArtifactsDir: "",
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          upload: async () => {
+            uploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(failure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(failure.message).toContain("refusing to wipe historical Edge v1");
+      expect(failure.message).toContain("v2.5.2");
+      expect(uploads).toBe(0);
+    }));
+
+  test("preserves archived historical Edge 1.0.0 artifact versions alongside a newer release", () =>
+    cleanFixture(async ({ repo, index }) => {
+      const oldWorker = Buffer.from(
+        "export default { fetch() { return new Response('2.5.2'); } };\n",
+      );
+      const oldWorkerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              sha256: resultDigest(oldWorker),
+              mediaType: "application/javascript+module",
+            },
+          ],
+        }) + "\n",
+      );
+      const oldSchemaManifest = Buffer.from(
+        JSON.stringify({ files: [] }) + "\n",
+      );
+
+      const archiveRoot = join(repo, ".edge-v1-archive");
+      await mkdir(join(archiveRoot, "v2.5.2"), { recursive: true });
+      await writeFile(
+        join(archiveRoot, "v2.5.2", "yurucommu-worker.js"),
+        oldWorker,
+      );
+      await writeFile(
+        join(archiveRoot, "v2.5.2", "worker-manifest.json"),
+        oldWorkerManifest,
+      );
+      await writeFile(
+        join(archiveRoot, "v2.5.2", "schema-manifest.json"),
+        oldSchemaManifest,
+      );
+
+      const newWorker = Buffer.from(
+        "export default { fetch() { return new Response('2.5.3'); } };\n",
+      );
+      const newWorkerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.3/yurucommu-worker.js",
+              sha256: resultDigest(newWorker),
+              mediaType: "application/javascript+module",
+            },
+          ],
+        }) + "\n",
+      );
+      const newSchemaManifest = Buffer.from(
+        JSON.stringify({ files: [] }) + "\n",
+      );
+      await writeFile(
+        join(repo, "package.json"),
+        JSON.stringify({ version: "2.5.3" }),
+      );
+      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
+      );
+
+      const served = new Map<string, Buffer>([
+        ["/", index],
+        ["/artifacts/edge-v1/v2.5.3/worker-manifest.json", newWorkerManifest],
+        ["/artifacts/edge-v1/v2.5.3/schema-manifest.json", newSchemaManifest],
+        ["/artifacts/edge-v1/v2.5.3/yurucommu-worker.js", newWorker],
+      ]);
+
+      const result = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        preservedEdgeV1ArtifactsDir: archiveRoot,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              newWorkerManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              newSchemaManifest,
+            );
+            await writeFile(join(outputDir, "yurucommu-worker.js"), newWorker);
+          },
+          upload: async ({ siteRoot }) => {
+            expect(
+              await Bun.file(
+                join(
+                  siteRoot,
+                  "artifacts",
+                  "edge-v1",
+                  "v2.5.2",
+                  "worker-manifest.json",
+                ),
+              ).exists(),
+            ).toBe(true);
+            expect(
+              await Bun.file(
+                join(
+                  siteRoot,
+                  "artifacts",
+                  "edge-v1",
+                  "v2.5.3",
+                  "worker-manifest.json",
+                ),
+              ).exists(),
+            ).toBe(true);
+            return { url: immutableUrl };
+          },
+        },
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          const body = served.get(url.pathname);
+          return new Response(body ? new Uint8Array(body) : "not found", {
+            status: body ? 200 : 404,
+          });
+        },
+      });
+      expect(result.status).toBe("PUBLISHED");
+      expect(result.edgeV1Artifacts?.version).toBe("2.5.3");
+      expect(result.edgeV1Artifacts?.preservedTags).toEqual(["v2.5.2"]);
+    }));
 });
 
 function resultDigest(bytes: Uint8Array) {

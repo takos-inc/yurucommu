@@ -48,6 +48,9 @@ export const SITE_INDEX_PATH = "site/index.html";
 export const RELEASE_LOCK_PATH = "release.lock.json";
 export const ROOT_MODULE_PATH = ".";
 
+export const EDGE_PROVIDER_SOURCE = "registry.opentofu.org/takos-inc/edge";
+const EDGE_V1_CONSTRAINT_PATTERN = /^(?:~>\s*1(?:\.\d+)?|=\s*1\.\d+\.\d+)$/u;
+
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/u;
 const RELEASE_TAG_PATTERN = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
 const TIMEOUT_MS = 30_000;
@@ -580,17 +583,27 @@ export function evaluateInstallIdentity(
         `install identity: ${SITE_INDEX_PATH} install link selects module ${path ?? "<missing path>"} instead of ${TCS_PATH} modulePath ${tcsModulePath ?? "<missing>"}`,
       );
     }
-    if (ref === null || !COMMIT_PATTERN.test(ref)) {
-      failures.push(
-        `install identity: ${SITE_INDEX_PATH} install link needs a 40-hex commit ref, found ${ref ?? "<missing>"}`,
-      );
-      continue;
+    if (ref !== null) {
+      if (!COMMIT_PATTERN.test(ref)) {
+        failures.push(
+          `install identity: ${SITE_INDEX_PATH} install link needs a 40-hex commit ref when pinned, found ${ref}`,
+        );
+        continue;
+      }
+      refs.add(ref);
     }
-    refs.add(ref);
   }
   if (refs.size > 1) {
     failures.push(
       `install identity: ${SITE_INDEX_PATH} install links select ${refs.size} different revisions`,
+    );
+  }
+  if (
+    refs.size === 1 &&
+    links.some(({ url }) => !url.searchParams.has("ref"))
+  ) {
+    failures.push(
+      `install identity: ${SITE_INDEX_PATH} mixes pinned and unpinned Takosumi install links`,
     );
   }
 
@@ -695,6 +708,27 @@ function evaluateModuleAgainstHost(input: {
   const module = input.module;
   if (module === undefined) {
     failures.push(`${input.label}: no OpenTofu module at that path`);
+    return failures;
+  }
+  const edgeRequirement = module.providerRequirements.find(
+    (candidate) => candidate.source === EDGE_PROVIDER_SOURCE,
+  );
+  if (edgeRequirement !== undefined) {
+    if (edgeRequirement.localName !== "edge") {
+      failures.push(
+        `${input.label}: ${module.path} must declare ${EDGE_PROVIDER_SOURCE} under local name "edge"`,
+      );
+    }
+    if (!EDGE_V1_CONSTRAINT_PATTERN.test(edgeRequirement.version.trim())) {
+      failures.push(
+        `${input.label}: ${module.path} pins ${EDGE_PROVIDER_SOURCE} to ${edgeRequirement.version || "<missing>"}, expected Edge 1.x constraint`,
+      );
+    }
+    if (module.resourceTypes.length > 0) {
+      failures.push(
+        `${input.label}: ${module.path} mixes legacy takoform_* resources (${module.resourceTypes.join(", ")}) into a ${EDGE_PROVIDER_SOURCE} module`,
+      );
+    }
     return failures;
   }
   const pin = providerPinOf(module);

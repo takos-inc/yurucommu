@@ -46,9 +46,12 @@ All secrets (`ENCRYPTION_KEY`, `YURUCOMMU_SESSION_HASH_SALT`, optional CLI `AUTH
 
 ## CLI quickstart
 
+Takoserver meters `ModuleWorker`, `EdgeKVNamespace`, `SQLiteDatabase`, `ObjectBucket`, and `AtLeastOnceQueue` resources, so `takos-inc/edge` `1.0.0` requires an active Allowance ID (`TAKOFORM_ALLOWANCE_ID`) alongside your Host endpoint and token — even when staying within Takoserver's `$1.50/month` free credit. Create an Allowance in Takoserver (or via the Takoserver Allowances API) and export its ID before running `tofu apply`:
+
 ```bash
 export TAKOFORM_ENDPOINT="https://api.takoserver.com"
 export TAKOFORM_TOKEN="<your-host-token>"
+export TAKOFORM_ALLOWANCE_ID="<your-allowance-id>"
 export TF_VAR_auth_password_hash="<your-admin-password>"
 export TF_VAR_encryption_key="$(openssl rand -hex 32)"
 export TF_VAR_session_hash_salt="$(openssl rand -hex 32)"

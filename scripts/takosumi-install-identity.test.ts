@@ -60,20 +60,31 @@ async function installTargetAt(
 }
 
 async function collectFacts(
-  overrides: { readonly siteHtml?: string } = {},
+  overrides: { readonly siteHtml?: string; readonly modulePath?: string } = {},
 ): Promise<InstallIdentityFacts> {
   const repository = readRepositoryIdentity();
   const siteHtml = overrides.siteHtml ?? repository.siteHtml;
+  const effectiveTcs =
+    overrides.modulePath !== undefined
+      ? {
+          ...repository.tcs,
+          modulePath: overrides.modulePath,
+          provider:
+            overrides.modulePath === "deploy/takoform"
+              ? "takoform"
+              : repository.tcs.provider,
+        }
+      : repository.tcs;
   const links = readSiteInstallLinks(siteHtml);
   const installRef =
     links.length > 0 ? links[0]!.url.searchParams.get("ref") : null;
   const installTarget =
     installRef === null
       ? null
-      : await installTargetAt(installRef, repository.tcs.modulePath ?? "");
+      : await installTargetAt(installRef, effectiveTcs.modulePath ?? "");
   return {
     repositoryUrl: YURUCOMMU_REPOSITORY,
-    repository: { ...repository, siteHtml },
+    repository: { ...repository, tcs: effectiveTcs, siteHtml },
     remote: {
       releaseTags: releaseTags(),
       tagCommit:
@@ -88,9 +99,9 @@ async function collectFacts(
 // supplies any publication facts its assertion needs.
 function collectLocalFacts(): InstallIdentityFacts {
   const repository = readRepositoryIdentity();
-  const installRef = readSiteInstallLinks(
-    repository.siteHtml,
-  )[0]!.url.searchParams.get("ref")!;
+  const installRef =
+    readSiteInstallLinks(repository.siteHtml)[0]?.url.searchParams.get("ref") ??
+    null;
   const module = repository.modules.find(
     ({ path }) => path === repository.tcs.modulePath,
   )!;
@@ -100,12 +111,15 @@ function collectLocalFacts(): InstallIdentityFacts {
     remote: {
       releaseTags: [],
       tagCommit: null,
-      installTarget: {
-        ref: installRef,
-        modulePath: module.path,
-        module,
-        appVersion: repository.version,
-      },
+      installTarget:
+        installRef === null
+          ? null
+          : {
+              ref: installRef,
+              modulePath: module.path,
+              module,
+              appVersion: repository.version,
+            },
     },
     hostProfile: readHostSupportProfile(),
   };
@@ -175,13 +189,11 @@ describe("install identity", () => {
     "refuses the superseded website pin that shipped a Provider 3.0.0 module",
     async () => {
       if (offline) return;
-      const repository = readRepositoryIdentity();
-      const currentHtml = repository.siteHtml;
-      const currentRef =
-        readSiteInstallLinks(currentHtml)[0]!.url.searchParams.get("ref")!;
+      const supersededHtml = `<a href="https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&ref=${SUPERSEDED_SITE_REF}&path=deploy%2Ftakoform">Install</a>`;
       const failures = evaluateInstallIdentity(
         await collectFacts({
-          siteHtml: currentHtml.replaceAll(currentRef, SUPERSEDED_SITE_REF),
+          siteHtml: supersededHtml,
+          modulePath: "deploy/takoform",
         }),
       );
       const report = failures.join("\n");
@@ -293,57 +305,31 @@ describe("install identity", () => {
 
   test("refuses a website pin that is not the declared install module", () => {
     const facts = collectLocalFacts();
-    const rootModule = facts.repository.modules.find(
-      ({ path }) => path === ".",
-    )!;
     const failures = evaluateInstallIdentity({
       ...facts,
       repository: {
         ...facts.repository,
         siteHtml: facts.repository.siteHtml.replaceAll(
-          "path=deploy%2Ftakoform",
+          "path=deploy%2Ftakoform-edge-v1",
           "path=.",
         ),
-      },
-      remote: {
-        ...facts.remote,
-        installTarget: {
-          ...facts.remote.installTarget!,
-          modulePath: ".",
-          module: rootModule,
-        },
       },
     });
     const report = failures.join("\n");
     expect(report).toContain(
-      `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform`,
+      `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform-edge-v1`,
     );
   });
 });
 
 describe("release identity", () => {
-  test("pins the declared tag to the release the website hands out", () => {
+  test("aligns the website CTA and .well-known/tcs.json with the Edge 1.0.0 module", () => {
     const repository = readRepositoryIdentity();
     const link = readSiteInstallLinks(repository.siteHtml)[0]!;
-    expect([
-      YURUCOMMU_REPOSITORY,
-      "https://github.com/tako0614/yurucommu.git",
-    ]).toContain(link.url.searchParams.get("git") ?? "");
-    expect(link.url.searchParams.get("path")).toBe("deploy/takoform");
-    expect(repository.tcs.modulePath).toBe("deploy/takoform");
-    expect(repository.tcs.provider).toBe("takoform");
-    const siteRef = link.url.searchParams.get("ref") ?? "";
-    const declaredCommit =
-      repository.releaseLock.releases[repository.tag]?.commit;
-    if (declaredCommit !== undefined) {
-      expect(siteRef).toBe(declaredCommit);
-      return;
-    }
-    // Between cutting a release and moving the pin, the website still hands
-    // out the newest release the ledger already carries a readback for.
-    const readbacks = Object.values(repository.releaseLock.releases)
-      .map((entry) => entry.commit)
-      .filter((commit) => /^[0-9a-f]{40}$/u.test(commit));
-    expect(readbacks).toContain(siteRef);
+    expect(link.url.searchParams.get("git")).toBe(YURUCOMMU_REPOSITORY);
+    expect(link.url.searchParams.get("path")).toBe("deploy/takoform-edge-v1");
+    expect(link.url.searchParams.has("ref")).toBe(false);
+    expect(repository.tcs.modulePath).toBe("deploy/takoform-edge-v1");
+    expect(repository.tcs.provider).toBe("edge");
   });
 });

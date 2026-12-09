@@ -1,10 +1,10 @@
 {
   "schemaVersion": "tcs.repo/v1",
   "id": "yurucommu",
-  "modulePath": "deploy/takoform",
+  "modulePath": "deploy/takoform-edge-v1",
   "kind": "worker",
   "surface": "service",
-  "provider": "takoform",
+  "provider": "edge",
   "category": "social",
   "suggestedName": "yurucommu",
   "name": {

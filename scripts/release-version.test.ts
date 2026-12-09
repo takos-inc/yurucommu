@@ -728,10 +728,8 @@ describe("release surface status", () => {
   });
 
   test("routes both website CTAs through the Git repository install entrypoint", () => {
-    // The CTAs hand Takosumi one exact commit. `scripts/takosumi-install-identity.test.ts`
-    // owns the agreement between that commit, the release identity, and the
-    // Host support profile; this test owns the link shape and the retired
-    // wording, so a literal can never be compared to itself again.
+    // Both website CTAs point to the canonical takos-inc/yurucommu Edge 1.0.0
+    // module without pinning a legacy tako0614/takoform commit.
     const installHrefs = [
       ...siteSource.matchAll(
         /href="([^"]*app\.takosumi\.com\/install[^"]*)"/gu,
@@ -741,18 +739,16 @@ describe("release surface status", () => {
     expect(new Set(installHrefs).size).toBe(1);
     for (const href of installHrefs) {
       const parsed = new URL(href.replaceAll("&amp;", "&"));
-      expect([
-        `${releaseRepository}.git`,
-        `${historicalRepository}.git`,
-      ]).toContain(parsed.searchParams.get("git") ?? "");
+      expect(parsed.searchParams.get("git")).toBe(`${releaseRepository}.git`);
       expect(parsed.searchParams.has("kind")).toBe(false);
-      expect(parsed.searchParams.get("path")).toBe("deploy/takoform");
-      expect(parsed.searchParams.get("ref")).toMatch(/^[0-9a-f]{40}$/u);
+      expect(parsed.searchParams.get("path")).toBe("deploy/takoform-edge-v1");
+      expect(parsed.searchParams.has("ref")).toBe(false);
     }
     expect(siteSource).not.toContain("path=.");
     expect(siteSource).not.toContain(
       "Takosumi から Takoserver への追加は準備中",
     );
+    expect(siteSource).not.toContain("Provider 5");
   });
 });
 

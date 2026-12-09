@@ -22,6 +22,18 @@ const SURFACE = "yurucommu-site";
 const CHECK = ["bun", "run", "check:site"];
 const EDGE_V1_VARIABLES_PATH = "deploy/takoform-edge-v1/variables.tf";
 const EDGE_V1_PREPARE_SCRIPT = "scripts/prepare-takoform-edge-v1-artifacts.ts";
+/**
+ * Published immutable Edge 1.0.0 artifact versions hosted under
+ * `https://yurucommu.com/artifacts/edge-v1/v<version>/`.
+ *
+ * Cloudflare Pages deploys replace the entire uploaded directory snapshot.
+ * Until `/artifacts/edge-v1/*` is backed by an append-only R2 bucket, every
+ * future release (`> 2.5.2`) must carry all previously published versions in
+ * the staging directory (via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR` /
+ * `preservedEdgeV1ArtifactsDir`) rather than wiping them on upload.
+ */
+export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS = Object.freeze(["2.5.2"]);
+const EDGE_V1_ARCHIVE_ENV = "YURUCOMMU_EDGE_V1_ARCHIVE_DIR";
 const ENVIRONMENTS = new Set(["integration", "production"]);
 const IMMUTABLE_HOST = new RegExp(
   `^[a-z0-9-]+\\.${PROJECT}\\.pages\\.dev$`,
@@ -166,19 +178,85 @@ function readPinnedEdgeV1Artifacts(repo) {
   };
 }
 
+function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
+  const workerManifestBytes = readFileSync(
+    join(artifactDir, "worker-manifest.json"),
+  );
+  const schemaManifestBytes = readFileSync(
+    join(artifactDir, "schema-manifest.json"),
+  );
+  const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
+  const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
+  for (const [label, manifest] of [
+    ["worker-manifest.json", workerManifest],
+    ["schema-manifest.json", schemaManifest],
+  ]) {
+    if (!Array.isArray(manifest?.files)) {
+      throw new Error(`${labelPrefix}${label} is missing files array`);
+    }
+    for (const entry of manifest.files) {
+      if (
+        typeof entry?.path !== "string" ||
+        !entry.path ||
+        entry.path.startsWith("/") ||
+        entry.path.includes("..")
+      ) {
+        throw new Error(
+          `${labelPrefix}${label} contains unsafe path ${entry?.path}`,
+        );
+      }
+      const entryBytes = readFileSync(join(artifactDir, entry.path));
+      const entrySha = bytesDigest(entryBytes);
+      if (entrySha !== entry.sha256) {
+        throw new Error(
+          `staged ${labelPrefix}${entry.path} sha256 ${entrySha} does not match ${label} entry ${entry.sha256}`,
+        );
+      }
+    }
+  }
+  return {
+    workerManifestBytes,
+    schemaManifestBytes,
+    workerManifest,
+    schemaManifest,
+  };
+}
+
 async function stageSiteWithEdgeV1Artifacts({
   repo,
   siteRoot,
   command,
   stageHook,
+  preservedEdgeV1ArtifactsDir,
 }) {
   const pinned = readPinnedEdgeV1Artifacts(repo);
+  const priorTags = EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS.filter(
+    (version) => version !== pinned.version,
+  ).map((version) => `v${version}`);
+  const archiveDir =
+    preservedEdgeV1ArtifactsDir ?? process.env[EDGE_V1_ARCHIVE_ENV]?.trim();
+  if (priorTags.length > 0 && !archiveDir) {
+    throw new Error(
+      `refusing to wipe historical Edge v1 artifacts (${priorTags.join(", ")}) on Cloudflare Pages snapshot deploy; supply ${EDGE_V1_ARCHIVE_ENV} containing each prior v<version>/ directory or move /artifacts/edge-v1/* to append-only R2`,
+    );
+  }
   const stagingRoot = mkdtempSync(join(tmpdir(), "yurucommu-site-stage-"));
   chmodSync(stagingRoot, 0o700);
   try {
     cpSync(siteRoot, stagingRoot, { recursive: true });
     const artifactParent = join(stagingRoot, "artifacts", "edge-v1");
     mkdirSync(artifactParent, { recursive: true });
+    for (const priorTag of priorTags) {
+      const sourceDir = resolve(archiveDir, priorTag);
+      if (!existsSync(sourceDir) || !statSync(sourceDir).isDirectory()) {
+        throw new Error(
+          `missing archived historical Edge v1 artifact directory ${priorTag} under ${archiveDir}; refusing upload that would wipe ${priorTag}`,
+        );
+      }
+      const targetDir = join(artifactParent, priorTag);
+      cpSync(sourceDir, targetDir, { recursive: true });
+      verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`);
+    }
     const artifactDir = join(artifactParent, pinned.tag);
     if (stageHook) {
       await stageHook({
@@ -218,34 +296,7 @@ async function stageSiteWithEdgeV1Artifacts({
         `built schema-manifest.json sha256 ${schemaManifestSha} does not match pinned ${pinned.schemaManifestSha256} in ${EDGE_V1_VARIABLES_PATH}`,
       );
     }
-
-    const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
-    const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
-    for (const [label, manifest] of [
-      ["worker-manifest.json", workerManifest],
-      ["schema-manifest.json", schemaManifest],
-    ]) {
-      if (!Array.isArray(manifest?.files)) {
-        throw new Error(`${label} is missing files array`);
-      }
-      for (const entry of manifest.files) {
-        if (
-          typeof entry?.path !== "string" ||
-          !entry.path ||
-          entry.path.startsWith("/") ||
-          entry.path.includes("..")
-        ) {
-          throw new Error(`${label} contains unsafe path ${entry?.path}`);
-        }
-        const entryBytes = readFileSync(join(artifactDir, entry.path));
-        const entrySha = bytesDigest(entryBytes);
-        if (entrySha !== entry.sha256) {
-          throw new Error(
-            `staged ${entry.path} sha256 ${entrySha} does not match ${label} entry ${entry.sha256}`,
-          );
-        }
-      }
-    }
+    const { schemaManifest } = verifyStagedEdgeV1Manifests(artifactDir, "");
 
     const readbackFiles = [
       {
@@ -282,6 +333,7 @@ async function stageSiteWithEdgeV1Artifacts({
         version: pinned.version,
         tag: pinned.tag,
         prefix: pinned.prefix,
+        preservedTags: priorTags,
         files: readbackFiles,
       },
     };
@@ -497,6 +549,7 @@ export async function deployYurucommuSite({
   repo = REPO,
   environment,
   includeEdgeV1Artifacts = false,
+  preservedEdgeV1ArtifactsDir,
   run = defaultRun,
   git,
   fetchImpl = fetch,
@@ -539,6 +592,7 @@ export async function deployYurucommuSite({
         siteRoot,
         command,
         stageHook: provider.stageEdgeV1Artifacts,
+        preservedEdgeV1ArtifactsDir,
       });
       stagingRoot = staged.stagingRoot;
       stagedArtifacts = staged.artifacts;
@@ -615,6 +669,9 @@ export async function deployYurucommuSite({
       edgeV1Evidence = {
         version: stagedArtifacts.version,
         prefix: stagedArtifacts.prefix,
+        ...(stagedArtifacts.preservedTags.length > 0
+          ? { preservedTags: stagedArtifacts.preservedTags }
+          : {}),
         immutableReadbacks: immutableArtifacts,
         ...(environment === "production"
           ? { publicReadbacks: publicArtifacts }
