@@ -114,6 +114,11 @@ type ReleaseScenario = {
   originPush?: string;
   originPushAfterCheck?: string;
   manifestMutator?: (source: string) => string;
+  extraArgs?: string[];
+  ciRunResponse?: string;
+  ciJobsResponse?: string;
+  ciRunApiFails?: boolean;
+  ciJobsApiFails?: boolean;
 };
 
 async function createReleaseHarness(scenario: ReleaseScenario) {
@@ -284,6 +289,26 @@ if [ "$*" = "api repos/takos-inc/yurucommu/immutable-releases --hostname github.
   printf '%s' "$FAKE_GH_IMMUTABLE_SETTINGS"
   exit 0
 fi
+if [ "$1" = "api" ]; then
+  case "$2" in
+    repos/takos-inc/yurucommu/actions/runs/*/jobs)
+      if [ "\${FAKE_GH_CI_JOBS_FAIL:-0}" = "1" ]; then
+        printf '%s\\n' 'gh: Not Found (HTTP 404)' >&2
+        exit 1
+      fi
+      printf '%s' "$FAKE_GH_CI_JOBS"
+      exit 0
+      ;;
+    repos/takos-inc/yurucommu/actions/runs/*)
+      if [ "\${FAKE_GH_CI_RUN_FAIL:-0}" = "1" ]; then
+        printf '%s\\n' 'gh: Not Found (HTTP 404)' >&2
+        exit 1
+      fi
+      printf '%s' "$FAKE_GH_CI_RUN"
+      exit 0
+      ;;
+  esac
+fi
 if [ "$1" = "release" ] && [ "$2" = "view" ]; then
   case " $* " in
     *" --json "*) printf '%s' "$FAKE_GH_READBACK"; exit 0 ;;
@@ -333,6 +358,10 @@ exit 1
     FAKE_GH_IMMUTABLE_SETTINGS: scenario.immutableSettings,
     FAKE_GH_READBACK: scenario.readback,
     FAKE_GH_CREATE_FAIL: scenario.createFails ? "1" : "0",
+    FAKE_GH_CI_RUN: scenario.ciRunResponse ?? "",
+    FAKE_GH_CI_JOBS: scenario.ciJobsResponse ?? "",
+    FAKE_GH_CI_RUN_FAIL: scenario.ciRunApiFails ? "1" : "0",
+    FAKE_GH_CI_JOBS_FAIL: scenario.ciJobsApiFails ? "1" : "0",
     FAKE_TAG_STATE: tagStatePath,
     FAKE_MAIN_MOVED_STATE: mainMovedPath,
     FAKE_TAG_AFTER_CHECK: scenario.tagAppearsAfterCheck ? "1" : "0",
@@ -347,6 +376,7 @@ exit 1
       join(scripts, "deploy.mjs"),
       "yurucommu-worker-release",
       "--execute",
+      ...(scenario.extraArgs ?? []),
     ],
     { cwd: root, env: environment, stdout: "pipe", stderr: "pipe" },
   );
@@ -1147,5 +1177,308 @@ describe("immutable GitHub release guard", () => {
     expect(result.ghLog).not.toContain("release download");
     expect(result.stdout).not.toContain('"status": "PUBLISHED"');
     expect(result.stderr).toContain("does not name the canonical repository");
+  });
+
+  test("rejects invalid, missing, duplicate --ci-run flags and unknown release flags fail-closed", async () => {
+    for (const badArgs of [
+      ["--ci-run"],
+      ["--ci-run="],
+      ["--ci-run", "0"],
+      ["--ci-run", "-1"],
+      ["--ci-run", "012345"],
+      ["--ci-run", "123abc"],
+      ["--ci-run", "123/jobs"],
+      ["--ci-run", "48385180472", "--ci-run", "48385180473"],
+      ["--ci-run=48385180472", "--ci-run=48385180472"],
+      ["--skip-check"],
+    ]) {
+      const result = await createReleaseHarness({
+        immutableSettings: JSON.stringify({ enabled: true }),
+        readback: readbackPayload(true),
+        extraArgs: badArgs,
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.ghLog).toBe("");
+      expect(result.stderr).toContain("PRE_UPLOAD_FAILURE");
+    }
+  });
+
+  test("fails closed on mismatched head_sha, wrong workflowPath, non-success run, PR event, fork repo, or failed/missing quality job", async () => {
+    const runId = "48385180472";
+    const validRun = (overrides: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        id: Number(runId),
+        status: "completed",
+        conclusion: "success",
+        head_sha: fakeCommit,
+        head_branch: "main",
+        event: "push",
+        path: ".github/workflows/ci.yml",
+        html_url: `${releaseRepository}/actions/runs/${runId}`,
+        repository: { full_name: "takos-inc/yurucommu" },
+        head_repository: { full_name: "takos-inc/yurucommu" },
+        ...overrides,
+      });
+    const validJobs = (overrides: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        total_count: 1,
+        jobs: [
+          {
+            name: "quality",
+            status: "completed",
+            conclusion: "success",
+            head_sha: fakeCommit,
+            steps: [
+              {
+                name: "Run bun run check",
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+            ...overrides,
+          },
+        ],
+      });
+
+    const failingCases: Array<{
+      readonly label: string;
+      readonly run: string;
+      readonly jobs: string;
+      readonly runFail?: boolean;
+      readonly jobsFail?: boolean;
+      readonly expectedError: string;
+    }> = [
+      {
+        label: "wrong head_sha",
+        run: validRun({ head_sha: "2".repeat(40) }),
+        jobs: validJobs(),
+        expectedError: "head_sha",
+      },
+      {
+        label: "mismatched run id",
+        run: validRun({ id: 999999 }),
+        jobs: validJobs(),
+        expectedError: "does not match requested --ci-run",
+      },
+      {
+        label: "wrong repository",
+        run: validRun({ repository: { full_name: "other/yurucommu" } }),
+        jobs: validJobs(),
+        expectedError: "belongs to repository",
+      },
+      {
+        label: "mismatched html_url",
+        run: validRun({
+          html_url:
+            "https://github.com/other/yurucommu/actions/runs/48385180472",
+        }),
+        jobs: validJobs(),
+        expectedError: "html_url",
+      },
+      {
+        label: "wrong workflow path",
+        run: validRun({ path: ".github/workflows/other.yml" }),
+        jobs: validJobs(),
+        expectedError: "workflow path",
+      },
+      {
+        label: "failed conclusion",
+        run: validRun({ conclusion: "failure" }),
+        jobs: validJobs(),
+        expectedError: "did not succeed",
+      },
+      {
+        label: "in_progress status",
+        run: validRun({ status: "in_progress", conclusion: null }),
+        jobs: validJobs(),
+        expectedError: "did not succeed",
+      },
+      {
+        label: "pull_request event",
+        run: validRun({ event: "pull_request", head_branch: "main" }),
+        jobs: validJobs(),
+        expectedError: "exact-commit push/main attestation",
+      },
+      {
+        label: "fork head_repository",
+        run: validRun({
+          head_repository: { full_name: "evil-fork/yurucommu" },
+        }),
+        jobs: validJobs(),
+        expectedError: "head repository",
+      },
+      {
+        label: "non-push non-main run",
+        run: validRun({ event: "schedule", head_branch: "feature/x" }),
+        jobs: validJobs(),
+        expectedError: "push or main-branch run",
+      },
+      {
+        label: "failed quality job",
+        run: validRun(),
+        jobs: validJobs({ conclusion: "failure" }),
+        expectedError: "job quality did not succeed",
+      },
+      {
+        label: "wrong quality job head_sha",
+        run: validRun(),
+        jobs: validJobs({ head_sha: "3".repeat(40) }),
+        expectedError: "job quality head_sha",
+      },
+      {
+        label: "missing quality job",
+        run: validRun(),
+        jobs: JSON.stringify({
+          total_count: 1,
+          jobs: [
+            {
+              name: "other",
+              status: "completed",
+              conclusion: "success",
+              head_sha: fakeCommit,
+              steps: [],
+            },
+          ],
+        }),
+        expectedError: "expected exactly one quality job",
+      },
+      {
+        label: "missing Run bun run check step",
+        run: validRun(),
+        jobs: validJobs({
+          steps: [
+            {
+              name: "Run bun run check",
+              status: "completed",
+              conclusion: "skipped",
+            },
+          ],
+        }),
+        expectedError: "Run bun run check",
+      },
+      {
+        label: "truncated jobs list",
+        run: validRun(),
+        jobs: JSON.stringify({
+          total_count: 50,
+          jobs: JSON.parse(validJobs()).jobs,
+        }),
+        expectedError: "truncated",
+      },
+      {
+        label: "API error on run lookup",
+        run: "",
+        jobs: validJobs(),
+        runFail: true,
+        expectedError: "cannot read GitHub Actions run",
+      },
+      {
+        label: "API error on jobs lookup",
+        run: validRun(),
+        jobs: "",
+        jobsFail: true,
+        expectedError: "cannot read GitHub Actions jobs",
+      },
+    ];
+
+    for (const c of failingCases) {
+      const result = await createReleaseHarness({
+        immutableSettings: JSON.stringify({ enabled: true }),
+        readback: readbackPayload(true),
+        extraArgs: ["--ci-run", runId],
+        ciRunResponse: c.run,
+        ciJobsResponse: c.jobs,
+        ciRunApiFails: c.runFail,
+        ciJobsApiFails: c.jobsFail,
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("PRE_UPLOAD_FAILURE");
+      expect(result.stderr).toContain(c.expectedError);
+      expect(result.ghLog).not.toContain("run build:worker");
+      expect(result.ghLog).not.toContain("release create");
+    }
+  });
+
+  test("consumes valid exact-commit --ci-run attestation, skips local check, still builds, smokes, publishes, and reads back", async () => {
+    const runId = "48385180472";
+    const ciRunResponse = JSON.stringify({
+      id: Number(runId),
+      status: "completed",
+      conclusion: "success",
+      head_sha: fakeCommit,
+      head_branch: "main",
+      event: "push",
+      path: ".github/workflows/ci.yml",
+      html_url: `${releaseRepository}/actions/runs/${runId}`,
+      repository: { full_name: "takos-inc/yurucommu" },
+      head_repository: { full_name: "takos-inc/yurucommu" },
+    });
+    const ciJobsResponse = JSON.stringify({
+      total_count: 1,
+      jobs: [
+        {
+          name: "quality",
+          status: "completed",
+          conclusion: "success",
+          head_sha: fakeCommit,
+          steps: [
+            {
+              name: "Run bun run check",
+              status: "completed",
+              conclusion: "success",
+            },
+          ],
+        },
+      ],
+    });
+
+    for (const extraArgs of [["--ci-run", runId], [`--ci-run=${runId}`]]) {
+      const result = await createReleaseHarness({
+        immutableSettings: JSON.stringify({ enabled: true }),
+        readback: readbackPayload(true),
+        extraArgs,
+        ciRunResponse,
+        ciJobsResponse,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.ghLog).not.toContain("run check");
+      expect(result.ghLog).toContain("run build:worker");
+      const smokeCalls = result.ghLog
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("run smoke:release-artifact "));
+      expect(smokeCalls).toHaveLength(2);
+      expect(result.ghLog).toContain(
+        `api repos/takos-inc/yurucommu/actions/runs/${runId} --hostname github.com`,
+      );
+      expect(result.ghLog).toContain(
+        `api repos/takos-inc/yurucommu/actions/runs/${runId}/jobs --hostname github.com`,
+      );
+      expect(result.ghLog).toContain(
+        "api repos/takos-inc/yurucommu/immutable-releases --hostname github.com",
+      );
+      expect(result.ghLog).toContain("release create");
+      expect(result.ghLog).toContain("release download");
+      const jsonStart = result.stdout.lastIndexOf("\n{");
+      expect(jsonStart).toBeGreaterThan(-1);
+      const published = JSON.parse(result.stdout.slice(jsonStart + 1)) as {
+        status: string;
+        ciAttestation?: {
+          runId: string;
+          htmlUrl: string;
+          headSha: string;
+          workflowPath: string;
+          jobName: string;
+        };
+      };
+      expect(published.status).toBe("PUBLISHED");
+      expect(published.ciAttestation).toEqual({
+        runId,
+        htmlUrl: `${releaseRepository}/actions/runs/${runId}`,
+        headSha: fakeCommit,
+        workflowPath: ".github/workflows/ci.yml",
+        jobName: "quality",
+      });
+    }
   });
 });

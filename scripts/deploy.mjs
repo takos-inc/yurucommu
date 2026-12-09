@@ -65,7 +65,11 @@ const R = {
   manifest: "takosumi-artifact.json",
   checksum: "yurucommu-worker.js.sha256",
   smokeScript: "smoke:release-artifact",
+  ciWorkflowPath: ".github/workflows/ci.yml",
+  ciJobName: "quality",
+  ciCheckStepName: "Run bun run check",
 };
+const CI_RUN_ID_PATTERN = /^[1-9][0-9]{0,18}$/u;
 
 const S = {
   surface: "yurucommu-site",
@@ -231,7 +235,7 @@ const CONTRACT = {
         "independent-review":
           "before publishing the authentication-enforcement artifact, requires independent review of the exact commit, required secret custody and regression/native/CI evidence; publication does not authorize any consumer installation or live secret change",
         provenance:
-          "refuses a dirty, detached, or unpushed worktree; requires origin to fetch from and push to the canonical github.com repository with one URL each; requires main for publication and rechecks the origin URLs and fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check`; builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 in the release manifest; and projects the exact version's checked-in CHANGELOG.md section into Release notes",
+          "refuses a dirty, detached, or unpushed worktree; requires origin to fetch from and push to the canonical github.com repository with one URL each; requires main for publication and rechecks the origin URLs and fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check` once (or consumes an optional --ci-run <numeric-run-id> exact-commit attestation verified via GitHub API for .github/workflows/ci.yml and its completed successful quality job running bun run check on the exact pushed commit, while still running `bun run build:worker`); builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 (and any verified CI run attestation) in the release manifest/receipt; and projects the exact version's checked-in CHANGELOG.md section into Release notes",
         "post-conditions":
           "derives the prerelease lane from the SemVer suffix and creates prereleases with --prerelease --latest=false; reads the create-only tag and GitHub Release back, requires the tag to resolve to the source commit, isImmutable:true, the exact expected isPrerelease boolean, and exactly three unique expected assets; downloads all three assets, requires their exact SHA-256 digests, and boots the downloaded Worker in workerd with runtime-native DB/KV/MEDIA/queue bindings; after the unchanged PUBLISHED stdout receipt emits a bounded review-only source-follow-up record on stderr from that same call, binding ledger/site suggestions to exact local committed preimages without writing source or consumer pins",
         reversal:
@@ -287,7 +291,7 @@ if (
     `usage: bun run deploy -- ${W.surface} --environment=production --commit=<40-hex>\n` +
       `       bun run deploy -- ${IW.surface} --environment=integration --commit=<40-hex>\n` +
       `       bun run deploy -- ${IA.surface} --environment=integration --commit=<40-hex>\n` +
-      `       bun run deploy -- ${R.surface} [--dry-run|--execute]\n` +
+      `       bun run deploy -- ${R.surface} [--dry-run|--execute] [--ci-run <numeric-run-id>]\n` +
       `       bun run deploy -- ${S.surface} --environment=integration|production\n` +
       `       bun run deploy -- ${I.surface} --environment=integration --phase=preflight|resources|fresh-schema|recover-prefix32|activate|domain\n`,
   );
@@ -605,14 +609,203 @@ function requireReleaseIdentityAbsent(tag) {
   }
 }
 
-function publishWorkerRelease() {
-  if (
-    process.argv.includes("--execute") &&
-    process.argv.includes("--dry-run")
-  ) {
+function parseWorkerReleaseArgs(argv) {
+  let execute = false;
+  let sawExecute = false;
+  let sawDryRun = false;
+  let ciRunId = null;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--execute") {
+      if (sawExecute) die("PRE_UPLOAD_FAILURE: duplicate --execute flag");
+      sawExecute = true;
+      execute = true;
+      continue;
+    }
+    if (arg === "--dry-run") {
+      if (sawDryRun) die("PRE_UPLOAD_FAILURE: duplicate --dry-run flag");
+      sawDryRun = true;
+      continue;
+    }
+    if (arg === "--ci-run" || arg.startsWith("--ci-run=")) {
+      if (ciRunId !== null) {
+        die("PRE_UPLOAD_FAILURE: duplicate --ci-run flag");
+      }
+      const rawValue =
+        arg === "--ci-run" ? argv[++i] : arg.slice("--ci-run=".length);
+      if (typeof rawValue !== "string" || !CI_RUN_ID_PATTERN.test(rawValue)) {
+        die(
+          `PRE_UPLOAD_FAILURE: --ci-run requires a positive integer GitHub Actions run ID, got ${JSON.stringify(rawValue ?? "")}`,
+        );
+      }
+      ciRunId = rawValue;
+      continue;
+    }
+    die(
+      `PRE_UPLOAD_FAILURE: unknown ${R.surface} argument ${JSON.stringify(arg)}`,
+    );
+  }
+  if (sawExecute && sawDryRun) {
     die("choose exactly one of --dry-run or --execute");
   }
-  const execute = process.argv.includes("--execute");
+  return { execute, ciRunId };
+}
+
+function readGhApiJson(endpoint, label) {
+  let body;
+  try {
+    body = run("gh", ["api", endpoint, "--hostname", "github.com"]);
+  } catch (error) {
+    const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
+    die(
+      `PRE_UPLOAD_FAILURE: cannot read ${label} (${endpoint})`,
+      detail ? detail.split("\n").slice(0, 20) : [],
+    );
+  }
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    die(`PRE_UPLOAD_FAILURE: ${label} (${endpoint}) returned invalid JSON`, [
+      String(error.message),
+    ]);
+  }
+}
+
+function verifyExactCommitCiAttestation(runId, commit) {
+  const runEndpoint = `repos/${R.repository}/actions/runs/${runId}`;
+  const jobsEndpoint = `repos/${R.repository}/actions/runs/${runId}/jobs`;
+  const expectedHtmlUrl = `${RELEASE_REPOSITORY_URL}/actions/runs/${runId}`;
+  const workflowRun = readGhApiJson(runEndpoint, "GitHub Actions run");
+
+  if (
+    !workflowRun ||
+    typeof workflowRun !== "object" ||
+    Array.isArray(workflowRun)
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} returned an unexpected response shape`,
+    );
+  }
+  if (String(workflowRun.id ?? "") !== runId) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run response id ${JSON.stringify(workflowRun.id)} does not match requested --ci-run ${runId}`,
+    );
+  }
+  if (workflowRun.repository?.full_name !== R.repository) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} belongs to repository ${JSON.stringify(workflowRun.repository?.full_name ?? "<missing>")}, expected ${R.repository}`,
+    );
+  }
+  if (
+    workflowRun.head_repository?.full_name !== undefined &&
+    workflowRun.head_repository.full_name !== R.repository
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} head repository ${JSON.stringify(workflowRun.head_repository.full_name)} does not match ${R.repository}`,
+    );
+  }
+  if (workflowRun.html_url !== expectedHtmlUrl) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} html_url ${JSON.stringify(workflowRun.html_url ?? "<missing>")} does not match ${expectedHtmlUrl}`,
+    );
+  }
+  if (
+    workflowRun.status !== "completed" ||
+    workflowRun.conclusion !== "success"
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} did not succeed (status=${JSON.stringify(workflowRun.status)}, conclusion=${JSON.stringify(workflowRun.conclusion)})`,
+    );
+  }
+  if (workflowRun.head_sha !== commit) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} head_sha ${JSON.stringify(workflowRun.head_sha ?? "<missing>")} does not match release commit ${commit}`,
+    );
+  }
+  if (workflowRun.path !== R.ciWorkflowPath) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} workflow path ${JSON.stringify(workflowRun.path ?? "<missing>")} does not match ${R.ciWorkflowPath}`,
+    );
+  }
+  if (
+    workflowRun.event === "pull_request" ||
+    workflowRun.event === "pull_request_target"
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} event ${JSON.stringify(workflowRun.event)} is not an exact-commit push/main attestation`,
+    );
+  }
+  if (workflowRun.event !== "push" && workflowRun.head_branch !== "main") {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} must be a push or main-branch run (event=${JSON.stringify(workflowRun.event)}, head_branch=${JSON.stringify(workflowRun.head_branch)})`,
+    );
+  }
+
+  const jobsPayload = readGhApiJson(jobsEndpoint, "GitHub Actions jobs");
+  const jobs = jobsPayload?.jobs;
+  if (!Array.isArray(jobs)) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} jobs response is missing jobs array`,
+    );
+  }
+  if (
+    typeof jobsPayload.total_count === "number" &&
+    jobsPayload.total_count > jobs.length
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} jobs response was truncated (${jobs.length}/${jobsPayload.total_count})`,
+    );
+  }
+  const qualityJobs = jobs.filter((job) => job?.name === R.ciJobName);
+  if (qualityJobs.length !== 1) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} expected exactly one ${R.ciJobName} job, found ${qualityJobs.length}`,
+    );
+  }
+  const qualityJob = qualityJobs[0];
+  if (
+    qualityJob.status !== "completed" ||
+    qualityJob.conclusion !== "success"
+  ) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} job ${R.ciJobName} did not succeed (status=${JSON.stringify(qualityJob.status)}, conclusion=${JSON.stringify(qualityJob.conclusion)})`,
+    );
+  }
+  if (qualityJob.head_sha !== commit) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} job ${R.ciJobName} head_sha ${JSON.stringify(qualityJob.head_sha ?? "<missing>")} does not match release commit ${commit}`,
+    );
+  }
+  const checkStepPassed =
+    Array.isArray(qualityJob.steps) &&
+    qualityJob.steps.some(
+      (step) =>
+        step?.name === R.ciCheckStepName &&
+        step?.status === "completed" &&
+        step?.conclusion === "success",
+    );
+  if (!checkStepPassed) {
+    die(
+      `PRE_UPLOAD_FAILURE: CI run ${runId} job ${R.ciJobName} does not show completed successful step ${JSON.stringify(R.ciCheckStepName)}`,
+    );
+  }
+
+  const attestation = {
+    runId,
+    htmlUrl: workflowRun.html_url,
+    headSha: workflowRun.head_sha,
+    workflowPath: workflowRun.path,
+    jobName: qualityJob.name,
+  };
+  process.stdout.write(
+    `attested CI run ${attestation.runId} (${attestation.workflowPath} / ${attestation.jobName}) for ${attestation.headSha}\n`,
+  );
+  return attestation;
+}
+
+function publishWorkerRelease() {
+  const { execute, ciRunId } = parseWorkerReleaseArgs(process.argv.slice(3));
   const { branch, commit } = requireCleanPushedSource(execute);
   const packageJson = JSON.parse(
     readFileSync(resolve(repo, "package.json"), "utf8"),
@@ -627,8 +820,21 @@ function publishWorkerRelease() {
   requireReleaseIdentityAbsent(tag);
 
   process.stdout.write(`source ${commit} (${branch})\n`);
-  process.stdout.write(`\n==> ${OWNER_GATE}\n`);
-  execFileSync("bun", ["run", "check"], { cwd: repo, stdio: "inherit" });
+  let ciAttestation = null;
+  if (ciRunId !== null) {
+    process.stdout.write(
+      `\n==> verify exact-commit CI attestation (--ci-run ${ciRunId})\n`,
+    );
+    ciAttestation = verifyExactCommitCiAttestation(ciRunId, commit);
+    process.stdout.write("\n==> bun run build:worker\n");
+    execFileSync("bun", ["run", "build:worker"], {
+      cwd: repo,
+      stdio: "inherit",
+    });
+  } else {
+    process.stdout.write(`\n==> ${OWNER_GATE}\n`);
+    execFileSync("bun", ["run", "check"], { cwd: repo, stdio: "inherit" });
+  }
 
   const bundlePath = resolve(repo, R.bundle);
   if (!existsSync(bundlePath)) die(`${R.bundle} is missing after the build`);
@@ -678,6 +884,7 @@ function publishWorkerRelease() {
           commit,
           tag,
           sourceIdentity: "PACKAGE_REPOSITORY_MODULE_ARTIFACT_ALIGNED",
+          ...(ciAttestation ? { ciAttestation } : {}),
           assetDigests: expectedDigests,
           status: "DRY_RUN_VERIFIED",
         },
@@ -823,6 +1030,7 @@ function publishWorkerRelease() {
     commit,
     tag,
     sourceIdentity: "PACKAGE_REPOSITORY_MODULE_ARTIFACT_ALIGNED",
+    ...(ciAttestation ? { ciAttestation } : {}),
     releaseUrl: release.url,
     assetDigests: expectedDigests,
     postConditions: "EXACT_RELEASE_READBACK_AND_RUNTIME_NATIVE_SMOKE",
