@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.5.4 - 2026-12-09
+
+- Upgrade `deploy/takoform-edge-v1/.terraform.lock.hcl` to `takos-inc/edge`
+  `1.0.1` (`~> 1.0`) across all four platforms (`linux_amd64`, `linux_arm64`,
+  `darwin_amd64`, `darwin_arm64`) while keeping `hashicorp/random` pinned at
+  `3.9.0`.
+- Retain the already-published immutable `v2.5.2` Edge `1.0.0` artifact pins
+  at `https://yurucommu.com/artifacts/edge-v1/v2.5.2/`; Worker runtime bytes
+  and database migrations are unchanged.
+
 ## 2.5.3 - 2026-12-09
 
 - Add `deploy/takoform-edge-v1`, a portable Takoform Edge `1.0.0` OpenTofu

@@ -365,7 +365,8 @@ exit 1
 
 describe("release version", () => {
   test("records the stable fresh-install release while retaining authoritative rollback pins", () => {
-    expect(packageVersion).toBe("2.5.3");
+    expect(packageVersion).toBe("2.5.4");
+    expect(changelogSource).toContain("## 2.5.4 - 2026-12-09");
     expect(changelogSource).toContain("## 2.5.3 - 2026-12-09");
     expect(changelogSource).toContain("## 2.5.2 - 2026-11-17");
     expect(changelogSource).toContain("## 2.5.1 - 2026-11-17");
