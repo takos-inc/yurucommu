@@ -1030,6 +1030,318 @@ describe("small yurucommu Pages publisher", () => {
           command: fakeCommand,
         }),
       ).rejects.toThrow("refusing to overwrite existing immutable R2 object");
+
+      // Two-phase guarantee: conflict on a LATER key (schema-manifest.json) must
+      // refuse BEFORE ANY put is executed (zero partial writes).
+      r2Store.clear();
+      r2Store.set(
+        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+        Buffer.from("conflicting schema\n"),
+      );
+      let putsOnConflict = 0;
+      let firstWriteFired = false;
+      await expect(
+        mirrorEdgeV1ArtifactsToR2({
+          repo,
+          stagingRoot,
+          tags: ["v2.5.2"],
+          bucket: "yurucommu-artifacts",
+          onFirstWrite: () => {
+            firstWriteFired = true;
+          },
+          command: async (cmd, args) => {
+            if (args[2] === "put") putsOnConflict += 1;
+            return await fakeCommand(cmd, args);
+          },
+        }),
+      ).rejects.toThrow("refusing to overwrite existing immutable R2 object");
+      expect(putsOnConflict).toBe(0);
+      expect(firstWriteFired).toBe(false);
+    }));
+
+  test("fails closed when release.lock.json omits edgeV1Artifacts, blocks unlocked production tags, marks mid-R2 failures indeterminate, and rejects unsafe manifest paths", () =>
+    cleanFixture(async ({ repo }) => {
+      // 1. release.lock.json without edgeV1Artifacts fails closed.
+      await writeFile(
+        join(repo, "release.lock.json"),
+        JSON.stringify({ releases: {} }),
+      );
+      expect(() => readLockedEdgeV1Artifacts(repo)).toThrow(
+        "missing edgeV1Artifacts append-only ledger",
+      );
+
+      // 2. Deploying an unlocked artifact tag to production fails BEFORE upload.
+      const sha252w =
+        "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee";
+      const sha252s =
+        "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd";
+      await writeFile(
+        join(repo, "release.lock.json"),
+        JSON.stringify({
+          releases: {},
+          edgeV1Artifacts: {
+            "v2.5.2": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+              workerManifest: {
+                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+                sha256: sha252w,
+              },
+              schemaManifest: {
+                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+                sha256: sha252s,
+              },
+            },
+          },
+        }),
+      );
+      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
+      );
+      const unlockedProd = await deployYurucommuSite({
+        repo,
+        environment: "production",
+        includeEdgeV1Artifacts: true,
+        git: async (args) => {
+          if (args[0] === "status") return "";
+          if (args[0] === "branch") return "main";
+          if (args[0] === "fetch") return "";
+          return commit;
+        },
+        provider: { check: async () => {} },
+      }).catch((error) => error);
+      expect(failureOf(unlockedProd).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(unlockedProd.message).toContain(
+        "refusing to deploy unlocked Edge v1 artifact v2.5.4 to production",
+      );
+
+      // 3. Mid-R2 write failure classifies as POST_UPLOAD_INDETERMINATE with r2Mirror evidence.
+      const workerBytes = Buffer.from("export default { fetch() {} };\n");
+      const workerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              sha256: resultDigest(workerBytes),
+              mediaType: "application/javascript+module",
+            },
+          ],
+        }) + "\n",
+      );
+      const schemaManifest = Buffer.from(JSON.stringify({ files: [] }) + "\n");
+      await writeFile(
+        join(repo, "release.lock.json"),
+        JSON.stringify({
+          releases: {},
+          edgeV1Artifacts: {
+            "v2.5.2": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+              workerManifest: {
+                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+                sha256: resultDigest(workerManifest),
+              },
+              schemaManifest: {
+                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+                sha256: resultDigest(schemaManifest),
+              },
+            },
+          },
+        }),
+      );
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+      );
+      const midR2Failure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        r2MirrorBucket: "yurucommu-artifacts",
+        historicalManifestPins: {
+          "2.5.2": {
+            workerManifestSha256: resultDigest(workerManifest),
+            schemaManifestSha256: resultDigest(schemaManifest),
+          },
+        },
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              workerManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              schemaManifest,
+            );
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              workerBytes,
+            );
+          },
+          mirrorToR2: async ({ onFirstWrite }) => {
+            onFirstWrite?.();
+            throw new Error("R2 transient write error");
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(midR2Failure).phase).toBe("POST_UPLOAD_INDETERMINATE");
+      expect(
+        (
+          midR2Failure.evidence?.edgeV1Artifacts as {
+            r2Mirror?: {
+              bucket: string;
+              tags?: string[];
+              indeterminate?: boolean;
+            };
+          }
+        )?.r2Mirror,
+      ).toEqual({
+        bucket: "yurucommu-artifacts",
+        tags: ["v2.5.2"],
+        indeterminate: true,
+      });
+
+      // 4. Backslash / query / off-origin path in staged manifest fails closed.
+      await rm(join(repo, "release.lock.json"), { force: true });
+      const unsafeManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "sub\\..\\escape.js",
+              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/sub\\..\\escape.js",
+              sha256: resultDigest(workerBytes),
+            },
+          ],
+        }) + "\n",
+      );
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(unsafeManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+      );
+      const unsafePathFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        historicalManifestPins: {},
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              unsafeManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              schemaManifest,
+            );
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              workerBytes,
+            );
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(unsafePathFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(unsafePathFailure.message).toContain("unsafe path");
+
+      // 5. Off-origin entry.url in staged manifest fails closed.
+      const offOriginManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://evil.example/artifacts/edge-v1/v2.5.4/yurucommu-worker.js",
+              sha256: resultDigest(workerBytes),
+            },
+          ],
+        }) + "\n",
+      );
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(offOriginManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+      );
+      const offOriginFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        historicalManifestPins: {},
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              offOriginManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              schemaManifest,
+            );
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              workerBytes,
+            );
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(offOriginFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(offOriginFailure.message).toContain("does not match");
+
+      // 6. Oversized (>1 MiB) historical manifest fails closed during origin hydration.
+      const oversizedBytes = new Uint8Array(1024 * 1024 + 64);
+      const oversizedFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV1Artifacts: true,
+        hydrateHistoricalFromOrigin: true,
+        historicalManifestPins: {
+          "2.5.1": {
+            workerManifestSha256: resultDigest(oversizedBytes),
+            schemaManifestSha256: resultDigest(schemaManifest),
+          },
+        },
+        fetchImpl: async (input) => {
+          const href = String(input);
+          if (href.endsWith("/v2.5.1/worker-manifest.json")) {
+            return new Response(oversizedBytes, { status: 200 });
+          }
+          return new Response(schemaManifest, { status: 200 });
+        },
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV1Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              offOriginManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              schemaManifest,
+            );
+            await writeFile(
+              join(outputDir, "yurucommu-worker.js"),
+              workerBytes,
+            );
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(oversizedFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(oversizedFailure.message).toContain("exceeds");
     }));
 });
 

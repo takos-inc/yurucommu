@@ -14,6 +14,7 @@ const [
   packageSource,
   moduleSource,
   takoformModuleSource,
+  edgeV1VariablesSource,
   repositorySource,
   releaseLockSource,
   siteSource,
@@ -23,6 +24,10 @@ const [
   readFile(new URL("../package.json", import.meta.url), "utf8"),
   readFile(new URL("../main.tf", import.meta.url), "utf8"),
   readFile(new URL("../deploy/takoform/main.tf", import.meta.url), "utf8"),
+  readFile(
+    new URL("../deploy/takoform-edge-v1/variables.tf", import.meta.url),
+    "utf8",
+  ),
   readFile(new URL("../.well-known/takosumi.json", import.meta.url), "utf8"),
   readFile(new URL("../release.lock.json", import.meta.url), "utf8"),
   readFile(new URL("../site/index.html", import.meta.url), "utf8"),
@@ -508,6 +513,30 @@ describe("release version", () => {
       );
       expect(entry.schemaManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
     }
+    const activeWorkerUrl = deploymentDefault(
+      edgeV1VariablesSource,
+      "worker_manifest_url",
+    );
+    const activeWorkerSha = deploymentDefault(
+      edgeV1VariablesSource,
+      "worker_manifest_sha256",
+    );
+    const activeSchemaUrl = deploymentDefault(
+      edgeV1VariablesSource,
+      "schema_manifest_url",
+    );
+    const activeSchemaSha = deploymentDefault(
+      edgeV1VariablesSource,
+      "schema_manifest_sha256",
+    );
+    const activeTag = activeWorkerUrl?.match(
+      /\/artifacts\/edge-v1\/(v[^/]+)\/worker-manifest\.json$/u,
+    )?.[1];
+    expect(activeTag).toBeDefined();
+    expect(edgeV1?.[activeTag!]).toMatchObject({
+      workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
+      schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
+    });
   });
 
   test("matches the Git tag when the release workflow runs", () => {

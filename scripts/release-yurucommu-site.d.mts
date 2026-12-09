@@ -136,6 +136,7 @@ export type SiteProvider = {
     bucket: string;
     tags: string[];
     objects: EdgeV1R2MirrorObject[];
+    onFirstWrite?: () => void;
   }) =>
     | void
     | { uploaded: number; skippedIdentical: number }
@@ -165,6 +166,7 @@ export function mirrorEdgeV1ArtifactsToR2(options: {
   bucket: string;
   command?: SiteCommand;
   mirrorHook?: SiteProvider["mirrorToR2"];
+  onFirstWrite?: () => void;
 }): Promise<EdgeV1R2MirrorEvidence>;
 
 export function parsePagesDeploymentUrl(result: SiteCommandResult): string;

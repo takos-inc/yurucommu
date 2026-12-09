@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,6 +52,9 @@ const EDGE_V1_HYDRATE_ENV = "YURUCOMMU_EDGE_V1_HYDRATE_FROM_ORIGIN";
 const EDGE_V1_R2_BUCKET_ENV = "YURUCOMMU_EDGE_V1_R2_BUCKET";
 const RELEASE_LOCK_PATH = "release.lock.json";
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 15_000;
 const R2_BUCKET_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u;
 const EDGE_V1_TAG_PATTERN = /^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$/u;
 const EDGE_V1_MANIFEST_URL_PATTERN = new RegExp(
@@ -241,6 +244,11 @@ export function readLockedEdgeV1Artifacts(
   const parsed = JSON.parse(readFileSync(lockPath, "utf8"));
   const table = parsed?.edgeV1Artifacts;
   if (table === undefined) {
+    if (Object.keys(baselinePins).length > 0) {
+      throw new Error(
+        `${RELEASE_LOCK_PATH} is missing edgeV1Artifacts append-only ledger`,
+      );
+    }
     return locked;
   }
   if (table === null || typeof table !== "object" || Array.isArray(table)) {
@@ -310,12 +318,82 @@ export function readLockedEdgeV1Artifacts(
   return locked;
 }
 
-async function fetchDirectIdentityBytes(fetchImpl, url) {
+/**
+ * Strictly validates a manifest-relative artifact path (rejecting backslashes,
+ * NUL/control bytes, `?`, `#`, Windows drive prefixes, leading/trailing `/`,
+ * empty segments, and `.`/`..` traversal) and guarantees containment inside
+ * `baseDir`.
+ */
+function resolveSafeArtifactPath(baseDir, relPath, contextLabel) {
+  if (
+    typeof relPath !== "string" ||
+    !relPath ||
+    relPath.startsWith("/") ||
+    relPath.endsWith("/") ||
+    relPath.includes("\\") ||
+    relPath.includes("?") ||
+    relPath.includes("#") ||
+    /[\x00-\x1f\x7f]/u.test(relPath) ||
+    /^[A-Za-z]:/u.test(relPath)
+  ) {
+    throw new Error(`${contextLabel} contains unsafe path ${String(relPath)}`);
+  }
+  const segments = relPath.split("/");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === "..") {
+      throw new Error(`${contextLabel} contains unsafe path ${relPath}`);
+    }
+  }
+  const baseResolved = resolve(baseDir);
+  const targetResolved = resolve(baseResolved, relPath);
+  const prefix = baseResolved.endsWith(sep) ? baseResolved : baseResolved + sep;
+  if (!targetResolved.startsWith(prefix)) {
+    throw new Error(
+      `${contextLabel} path escapes staging directory: ${relPath}`,
+    );
+  }
+  return targetResolved;
+}
+
+async function readBoundedResponseBytes(response, maxBytes, url) {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`${url} exceeds ${maxBytes} byte limit`);
+  }
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`${url} exceeds ${maxBytes} byte limit`);
+    }
+    return buf;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`${url} exceeds ${maxBytes} byte limit`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function fetchDirectIdentityBytes(fetchImpl, url, maxBytes) {
   const response = await fetchImpl(url, {
     method: "GET",
     credentials: "omit",
     redirect: "manual",
     headers: { "accept-encoding": "identity" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (response.status !== 200 || response.redirected) {
     throw new Error(
@@ -331,7 +409,7 @@ async function fetchDirectIdentityBytes(fetchImpl, url) {
       `${url} returned disallowed content-encoding ${encoding}; Takoserver requires identity`,
     );
   }
-  return Buffer.from(await response.arrayBuffer());
+  return await readBoundedResponseBytes(response, maxBytes, url);
 }
 
 /**
@@ -352,10 +430,12 @@ async function hydrateLockedHistoricalVersionFromOrigin({
   const workerManifestBytes = await fetchDirectIdentityBytes(
     fetchImpl,
     workerManifestUrl,
+    MAX_MANIFEST_BYTES,
   );
   const schemaManifestBytes = await fetchDirectIdentityBytes(
     fetchImpl,
     schemaManifestUrl,
+    MAX_MANIFEST_BYTES,
   );
   const actualWorkerSha = bytesDigest(workerManifestBytes);
   const actualSchemaSha = bytesDigest(schemaManifestBytes);
@@ -380,16 +460,11 @@ async function hydrateLockedHistoricalVersionFromOrigin({
       throw new Error(`hydrated ${priorTag}/${label} is missing files array`);
     }
     for (const entry of manifest.files) {
-      if (
-        typeof entry?.path !== "string" ||
-        !entry.path ||
-        entry.path.startsWith("/") ||
-        entry.path.includes("..")
-      ) {
-        throw new Error(
-          `hydrated ${priorTag}/${label} contains unsafe path ${entry?.path}`,
-        );
-      }
+      const outPath = resolveSafeArtifactPath(
+        targetDir,
+        entry?.path,
+        `hydrated ${priorTag}/${label}`,
+      );
       const expectedFileUrl = `${baseUrl}${entry.path}`;
       if (entry.url !== expectedFileUrl) {
         throw new Error(
@@ -399,6 +474,7 @@ async function hydrateLockedHistoricalVersionFromOrigin({
       const fileBytes = await fetchDirectIdentityBytes(
         fetchImpl,
         expectedFileUrl,
+        MAX_FILE_BYTES,
       );
       const fileSha = bytesDigest(fileBytes);
       if (fileSha !== entry.sha256) {
@@ -406,7 +482,6 @@ async function hydrateLockedHistoricalVersionFromOrigin({
           `hydrated ${priorTag}/${entry.path} sha256 ${fileSha} does not match manifest digest ${entry.sha256}`,
         );
       }
-      const outPath = join(targetDir, entry.path);
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(outPath, fileBytes);
     }
@@ -420,6 +495,7 @@ function collectOrderedTagArtifactFiles(artifactParent, tag) {
   const { workerManifest, schemaManifest } = verifyStagedEdgeV1Manifests(
     tagDir,
     `${tag}/`,
+    tag,
   );
   const orderedRelPaths = [];
   const seen = new Set();
@@ -435,7 +511,7 @@ function collectOrderedTagArtifactFiles(artifactParent, tag) {
   pushRel("worker-manifest.json");
   pushRel("schema-manifest.json");
   return orderedRelPaths.map((relPath) => {
-    const filePath = join(tagDir, relPath);
+    const filePath = resolveSafeArtifactPath(tagDir, relPath, `${tag} R2 key`);
     const bytes = readFileSync(filePath);
     return {
       tag,
@@ -452,14 +528,16 @@ function collectOrderedTagArtifactFiles(artifactParent, tag) {
 
 function isR2NotFoundFailure(error) {
   const text = `${error?.message ?? ""}\n${error?.stdout ?? ""}\n${error?.stderr ?? ""}`;
-  return /specified key does not exist|object not found|code:\s*10007|\b404\b/iu.test(
+  return /specified key does not exist|object not found|code:\s*10007/iu.test(
     text,
   );
 }
 
 /**
  * Mirrors all staged Edge 1.0.0 artifact versions to an append-only R2 bucket
- * without ever overwriting an existing key whose content differs.
+ * in two phases: Phase 1 probes every candidate key read-only and fails before
+ * any write if an existing immutable object has conflicting bytes; Phase 2
+ * invokes `onFirstWrite()` immediately before the first remote put.
  */
 export async function mirrorEdgeV1ArtifactsToR2({
   repo = REPO,
@@ -468,6 +546,7 @@ export async function mirrorEdgeV1ArtifactsToR2({
   bucket,
   command = defaultRun,
   mirrorHook,
+  onFirstWrite,
 }) {
   if (!R2_BUCKET_PATTERN.test(bucket ?? "")) {
     throw new Error(`invalid R2 mirror bucket name: ${bucket ?? "<empty>"}`);
@@ -477,10 +556,13 @@ export async function mirrorEdgeV1ArtifactsToR2({
   for (const tag of tags) {
     objects.push(...collectOrderedTagArtifactFiles(artifactParent, tag));
   }
-  let uploaded = 0;
-  let skippedIdentical = 0;
   if (mirrorHook) {
-    const hookResult = await mirrorHook({ bucket, tags: [...tags], objects });
+    const hookResult = await mirrorHook({
+      bucket,
+      tags: [...tags],
+      objects,
+      onFirstWrite,
+    });
     if (
       hookResult &&
       typeof hookResult === "object" &&
@@ -502,6 +584,10 @@ export async function mirrorEdgeV1ArtifactsToR2({
     };
   }
 
+  // Phase 1: probe every key read-only before performing any remote put so an
+  // immutable digest conflict on a later key never leaves earlier writes behind.
+  const toUpload = [];
+  let skippedIdentical = 0;
   const probeDir = mkdtempSync(join(tmpdir(), "yurucommu-r2-probe-"));
   chmodSync(probeDir, 0o700);
   try {
@@ -540,32 +626,42 @@ export async function mirrorEdgeV1ArtifactsToR2({
           );
         }
         skippedIdentical += 1;
-        continue;
+      } else {
+        toUpload.push(obj);
       }
-
-      await invoke(
-        command,
-        "wrangler",
-        [
-          "r2",
-          "object",
-          "put",
-          `${bucket}/${obj.key}`,
-          "--file",
-          obj.filePath,
-          "--content-type",
-          obj.contentType,
-          "--cache-control",
-          obj.cacheControl,
-          "--remote",
-        ],
-        { cwd: repo },
-      );
-      uploaded += 1;
     }
   } finally {
     rmSync(probeDir, { recursive: true, force: true });
   }
+
+  // Phase 2: write missing keys (payloads before manifests) only after every
+  // probe passed cleanly.
+  let uploaded = 0;
+  for (const obj of toUpload) {
+    if (uploaded === 0 && typeof onFirstWrite === "function") {
+      onFirstWrite();
+    }
+    await invoke(
+      command,
+      "wrangler",
+      [
+        "r2",
+        "object",
+        "put",
+        `${bucket}/${obj.key}`,
+        "--file",
+        obj.filePath,
+        "--content-type",
+        obj.contentType,
+        "--cache-control",
+        obj.cacheControl,
+        "--remote",
+      ],
+      { cwd: repo },
+    );
+    uploaded += 1;
+  }
+
   return {
     bucket,
     tags: [...tags],
@@ -574,7 +670,7 @@ export async function mirrorEdgeV1ArtifactsToR2({
   };
 }
 
-function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
+function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix, expectedTag) {
   const workerManifestBytes = readFileSync(
     join(artifactDir, "worker-manifest.json"),
   );
@@ -583,6 +679,9 @@ function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
   );
   const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
   const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
+  const expectedBaseUrl = expectedTag
+    ? `${PUBLIC_ORIGIN}/artifacts/edge-v1/${expectedTag}/`
+    : null;
   for (const [label, manifest] of [
     ["worker-manifest.json", workerManifest],
     ["schema-manifest.json", schemaManifest],
@@ -591,17 +690,17 @@ function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
       throw new Error(`${labelPrefix}${label} is missing files array`);
     }
     for (const entry of manifest.files) {
-      if (
-        typeof entry?.path !== "string" ||
-        !entry.path ||
-        entry.path.startsWith("/") ||
-        entry.path.includes("..")
-      ) {
+      const entryPath = resolveSafeArtifactPath(
+        artifactDir,
+        entry?.path,
+        `${labelPrefix}${label}`,
+      );
+      if (expectedBaseUrl && entry.url !== `${expectedBaseUrl}${entry.path}`) {
         throw new Error(
-          `${labelPrefix}${label} contains unsafe path ${entry?.path}`,
+          `staged ${labelPrefix}${label} entry ${entry.path} url ${entry.url} does not match ${expectedBaseUrl}${entry.path}`,
         );
       }
-      const entryBytes = readFileSync(join(artifactDir, entry.path));
+      const entryBytes = readFileSync(entryPath);
       const entrySha = bytesDigest(entryBytes);
       if (entrySha !== entry.sha256) {
         throw new Error(
@@ -620,6 +719,7 @@ function verifyStagedEdgeV1Manifests(artifactDir, labelPrefix) {
 
 async function stageSiteWithEdgeV1Artifacts({
   repo,
+  environment,
   siteRoot,
   command,
   fetchImpl = fetch,
@@ -631,6 +731,11 @@ async function stageSiteWithEdgeV1Artifacts({
   const pinned = readPinnedEdgeV1Artifacts(repo);
   const lockedPins = readLockedEdgeV1Artifacts(repo, historicalManifestPins);
   const existingLocked = lockedPins[pinned.version];
+  if (environment === "production" && !existingLocked) {
+    throw new Error(
+      `refusing to deploy unlocked Edge v1 artifact ${pinned.tag} to production; record ${pinned.tag} in ${RELEASE_LOCK_PATH} edgeV1Artifacts first`,
+    );
+  }
   if (
     existingLocked &&
     (pinned.workerManifestSha256 !== existingLocked.workerManifestSha256 ||
@@ -684,7 +789,7 @@ async function stageSiteWithEdgeV1Artifacts({
         );
       }
       const { workerManifestBytes, schemaManifestBytes, workerManifest } =
-        verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`);
+        verifyStagedEdgeV1Manifests(targetDir, `${priorTag}/`, priorTag);
       const archivedWorkerSha = bytesDigest(workerManifestBytes);
       const archivedSchemaSha = bytesDigest(schemaManifestBytes);
       if (archivedWorkerSha !== expectedPin.workerManifestSha256) {
@@ -760,7 +865,11 @@ async function stageSiteWithEdgeV1Artifacts({
         `built schema-manifest.json sha256 ${schemaManifestSha} does not match pinned ${pinned.schemaManifestSha256} in ${EDGE_V1_VARIABLES_PATH}`,
       );
     }
-    const { schemaManifest } = verifyStagedEdgeV1Manifests(artifactDir, "");
+    const { schemaManifest } = verifyStagedEdgeV1Manifests(
+      artifactDir,
+      "",
+      pinned.tag,
+    );
 
     const readbackFiles = [
       {
@@ -1041,6 +1150,8 @@ export async function deployYurucommuSite({
   let providerOutput = null;
   let stagingRoot = null;
   let stagedArtifacts = null;
+  let r2MirrorResult = null;
+  let r2MirrorBucketUsed = null;
   try {
     Object.assign(source, await sourceIdentity(environment, gitRun));
     const siteRoot = resolve(repo, SITE);
@@ -1054,10 +1165,10 @@ export async function deployYurucommuSite({
     siteDigest = bytesDigest(index);
 
     let uploadRoot = siteRoot;
-    let r2MirrorResult = null;
     if (includeEdgeV1Artifacts) {
       const staged = await stageSiteWithEdgeV1Artifacts({
         repo,
+        environment,
         siteRoot,
         command,
         fetchImpl,
@@ -1073,6 +1184,7 @@ export async function deployYurucommuSite({
       const mirrorBucket =
         r2MirrorBucket ?? process.env[EDGE_V1_R2_BUCKET_ENV]?.trim();
       if (mirrorBucket) {
+        r2MirrorBucketUsed = mirrorBucket;
         r2MirrorResult = await mirrorEdgeV1ArtifactsToR2({
           repo,
           stagingRoot,
@@ -1080,7 +1192,13 @@ export async function deployYurucommuSite({
           bucket: mirrorBucket,
           command,
           mirrorHook: provider.mirrorToR2,
+          onFirstWrite: () => {
+            uploadStarted = true;
+          },
         });
+        if (r2MirrorResult.uploaded > 0) {
+          uploadStarted = true;
+        }
       }
     }
 
@@ -1200,6 +1318,23 @@ export async function deployYurucommuSite({
             ? {
                 version: stagedArtifacts.version,
                 prefix: stagedArtifacts.prefix,
+                ...(stagedArtifacts.preservedTags.length > 0
+                  ? { preservedTags: stagedArtifacts.preservedTags }
+                  : {}),
+                ...(r2MirrorResult
+                  ? { r2Mirror: r2MirrorResult }
+                  : r2MirrorBucketUsed && uploadStarted
+                    ? {
+                        r2Mirror: {
+                          bucket: r2MirrorBucketUsed,
+                          tags: [
+                            ...stagedArtifacts.preservedTags,
+                            stagedArtifacts.tag,
+                          ],
+                          indeterminate: true,
+                        },
+                      }
+                    : {}),
               }
             : null,
         }),
