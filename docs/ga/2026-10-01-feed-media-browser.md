@@ -61,8 +61,8 @@ fixes (response method calls, selectors, transport names, precise private cache/
 not constitute product fixes or actual public-environment evidence.
 
 Empty StoryBar source omitted the add-action accessible label; actual old Chrome
-reported its name as the avatar initial plus “あなたのストーリー”. Add the same
-“ストーリーを追加” aria-label used in the populated/error branches, and require it
+reported its name as the avatar initial plus the localized "your story" text. Add the same
+localized "add story" aria-label used in the populated/error branches, and require it
 in the new gate. The browser also waits for the selected photo's actual canvas
 pixel and checks its pixel/dimensions after generated-JPEG reload. Story's API
 response uses Document/mediaType, whereas the persisted/request attachment uses

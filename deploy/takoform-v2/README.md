@@ -89,7 +89,7 @@ Use a qualified Provider 5 distribution and configure the module from a caller
 that has the authoritative `endpoint`, `host_api_root`, `space` and `store_id`,
 with one initialized private `store_path` or authorized `intent_store_slot`.
 Supply the Host bearer through `TAKOFORM_TOKEN` in the Provider process.
-The [Provider's v2 contract](https://github.com/tako0614/terraform-provider-takoform/blob/68d2479f6b32c00e694a954ec5df648d36b4de64/docs/provider-host-api-v2-source.md)
+The [Provider's v2 contract](https://github.com/takos-inc/terraform-provider-takoform/blob/68d2479f6b32c00e694a954ec5df648d36b4de64/docs/provider-host-api-v2-source.md)
 owns those inputs. The v1 `TAKOFORM_TOKEN_FILE` flow is unsupported in Provider
 5. Host authorization, journal custody, and Provider publication require
 separate evidence.
@@ -101,7 +101,7 @@ This product uses the portable SQL, KV, object and queue bindings, plus
 `fetch`, `queue` and `scheduled` handlers.
 
 Provide the six names declared by the WorkerVersion through the Provider's
-[private inputs](https://github.com/tako0614/terraform-provider-takoform/blob/68d2479f6b32c00e694a954ec5df648d36b4de64/docs/private-input-source-v2.md)
+[private inputs](https://github.com/takos-inc/terraform-provider-takoform/blob/68d2479f6b32c00e694a954ec5df648d36b4de64/docs/private-input-source-v2.md)
 for that exact Space and `worker_version_name`. The encryption key and session
 hash salt require durable custody across replacements. The Accounts values
 must come from the actual app registration for this installation, including

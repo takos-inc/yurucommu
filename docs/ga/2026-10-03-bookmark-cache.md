@@ -1,4 +1,4 @@
-# Bookmarks解除とHome cache — 2026-10-03
+# Bookmark Removal and Home Cache — 2026-10-03
 
 Product-only UI unit stacked on PR71/head c7a4f928. Yurucommu is a personal
 single-human-owner deployment; communication peers and own personas are not

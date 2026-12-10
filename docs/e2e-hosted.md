@@ -143,9 +143,9 @@ The mapped WorkerVersion is `0.5.0`; ModuleWorker and WorkerEndpoint are
 SQLiteMigrationSet and SQLiteMigrationApplication use `0.4.0`, following the
 merged owning definitions at `takoform-forms` commit
 `5842d74942428ba8b35b0b6fd7976291918d21f3`:
-[Set](https://github.com/tako0614/takoform-forms/blob/5842d74942428ba8b35b0b6fd7976291918d21f3/spec/forms/SQLiteMigrationSet/0.4.0/index.md)
+[Set](https://github.com/takos-inc/takoform-forms/blob/5842d74942428ba8b35b0b6fd7976291918d21f3/spec/forms/SQLiteMigrationSet/0.4.0/index.md)
 and
-[Application](https://github.com/tako0614/takoform-forms/blob/5842d74942428ba8b35b0b6fd7976291918d21f3/spec/forms/SQLiteMigrationApplication/0.4.0/index.md).
+[Application](https://github.com/takos-inc/takoform-forms/blob/5842d74942428ba8b35b0b6fd7976291918d21f3/spec/forms/SQLiteMigrationApplication/0.4.0/index.md).
 The Application still requires SQLiteDatabase `0.2.0`. These two migration
 selectors are source-preparation candidates; they do not claim Host support or
 completed artifact, native SQL, or Worker qualification. Exact Host support is
