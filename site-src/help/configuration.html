@@ -77,7 +77,7 @@
                   ログイン中のセッションを照合するための値。<code
                     >openssl rand -hex 32</code
                   >
-                  などで生成し、更新後も同じ値を使い続けます。値を変えると、ログイン中の端末は再ログインが必要になります。通常の<code>vars</code>には書かず、Secretとして登録します。Takosumiの管理経路（<code>deploy/takoform</code>）で導入する場合は、ホストが生成します。
+                  などで生成し、更新後も同じ値を使い続けます。値を変えると、ログイン中の端末は再ログインが必要になります。通常の<code>vars</code>には書かず、Secretとして登録します。Takosumiの管理経路（<code>deploy/takoform-edge-v1</code>）で導入する場合は、ホストが生成します。
                 </td>
                 <td>シークレット</td>
               </tr>
@@ -96,7 +96,7 @@
         <h2>実行環境との接続</h2>
         <p>
           次の名前でサービスをアプリへ接続します。管理ホストでは
-          <code>deploy/takoform</code>
+          <code>deploy/takoform-edge-v1</code>
           が必要な接続を宣言します。Cloudflareではルートの
           <code>main.tf</code> または <code>wrangler.jsonc</code>
           で接続します。
@@ -294,7 +294,7 @@
         <h2>設定を渡す場所</h2>
         <h3>Takosumiなどの管理ホスト</h3>
         <p>
-          <code>deploy/takoform</code>
+          <code>deploy/takoform-edge-v1</code>
           を読み込んだホストの設定画面から値を渡します。データベースやストレージの接続、シークレット、公開URLはホスト側で管理します。Cloudflare用の
           <code>wrangler.jsonc</code> は使いません。
         </p>

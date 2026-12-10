@@ -71,7 +71,7 @@
           <a href="/help/" class="header-link active">Docs</a>
           <a href="/specs/" class="header-link">Specs</a>
         </div>
-        <a href="https://github.com/tako0614/yurucommu" class="header-cta">
+        <a href="https://github.com/takos-inc/yurucommu" class="header-cta">
           GitHub
           <svg
             width="16"
@@ -297,13 +297,16 @@
         <h3>Takosumiなどの管理ホスト</h3>
         <p>
           管理経路の正とする情報は
-          <code>deploy/takoform</code>
+          <code>deploy/takoform-edge-v1</code>
           です。ここにはSQLデータベース、オブジェクトストレージ、KV、2本のキューなど、Yurucommuが必要とするものが書かれています。実際にどのサービスで実現するかはホストが決めるため、Cloudflare
           D1を前提にはしていません。
         </p>
         <p>
-          <code>deploy/takoform/migrations/schema-bundle.json</code>
-          には、ロック済みcoreから生成したSQL本文、SQL一覧、各SQLのハッシュが1つの自己完結したバンドルとして記録されています。ホストはデータベースリソースのApply中に、このインストールが作成したデータベースを特定し、選んだバージョンに含まれる一覧を使ってSQLを適用して結果を記録します。完了するまでデータベースをReadyにしません。似た名前のデータベースだけを根拠にSQLを実行しません。
+          <code>deploy/takoform-edge-v1</code>
+          は、ロック済みcoreから生成した不変のSQLマイグレーションJSONマニフェスト（<code>schema-manifest.json</code>）を
+          <code>edge_sqlite_migration_set</code> と
+          <code>edge_sqlite_migration_application</code>
+          で参照し、ホストがデータベースへスキーマを適用します。完了するまで新しいWorkerバージョンへ切り替えません。似た名前のデータベースだけを根拠にSQLを実行しません。
         </p>
 
         <h3>Cloudflareへ直接セルフホストする場合</h3>
@@ -410,7 +413,7 @@
           <a href="/help/" class="footer-link">Docs</a>
           <a href="/specs/" class="footer-link">Specs</a>
           <a href="/ns/" class="footer-link">Vocabulary</a>
-          <a href="https://github.com/tako0614/yurucommu" class="footer-link"
+          <a href="https://github.com/takos-inc/yurucommu" class="footer-link"
             >GitHub</a
           >
         </div>

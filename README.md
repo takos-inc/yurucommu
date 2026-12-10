@@ -53,18 +53,18 @@ YURUCOMMU_DEV_PROXY_TARGET=http://localhost:8787 bun run dev
 
 ## どこで動かすか
 
-| 目的                                  | 使うもの                                           | データの置き場所                    |
-| ------------------------------------- | -------------------------------------------------- | ----------------------------------- |
-| UI をすぐ試す                         | `bun run dev:mock`                                 | メモリ。終了時に消える              |
-| Takoform Host で運用する              | [`deploy/takoform`](deploy/takoform/README.md)     | Takoserver が提供する独立リソース   |
-| Takosumi から Cloudflare へ直接入れる | [`deploy/cloudflare`](deploy/cloudflare/README.md) | 利用者の D1、R2、Workers KV、Queues |
-| Cloudflare で自分で運用する           | ルートの `main.tf` または `wrangler.jsonc`         | D1、R2、Workers KV、Queues          |
+| 目的                                  | 使うもの                                                       | データの置き場所                                    |
+| ------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------- |
+| UI をすぐ試す                         | `bun run dev:mock`                                             | メモリ。終了時に消える                              |
+| Takoform Host で運用する              | [`deploy/takoform-edge-v1`](deploy/takoform-edge-v1/README.md) | Takoserver などの Takoform v1 Host が提供する独立リソース |
+| Takosumi から Cloudflare へ直接入れる | [`deploy/cloudflare`](deploy/cloudflare/README.md)             | 利用者の D1、R2、Workers KV、Queues                 |
+| Cloudflare で自分で運用する           | ルートの `main.tf` または `wrangler.jsonc`                     | D1、R2、Workers KV、Queues                          |
 
 Yurucommu本体が所有するのは必要な役割と接続名です。Takosumiではトップレベルで
 `Takoform`または`Cloudflare`のデプロイadapterを選び、その後に別の
 `ProviderConnection`で接続先を選びます。現在、Takoformの接続先はTakoform Hostとしての
 `Takoserver`、Cloudflareの接続先は利用者が接続したCloudflare accountです。
-`Takoserver`はadapterの選択肢ではありません。`deploy/takoform`は同じ契約をTakoform Hostへ、
+`Takoserver`はadapterの選択肢ではありません。`deploy/takoform-edge-v1`は同じ契約をTakoform v1 Host（`takos-inc/edge` `1.0.1`）へ、
 `deploy/cloudflare`とルートの`main.tf`はCloudflareへ写します。`deploy/cloudflare`は
 Takosumi の Cloudflare 接続から直接インストールするための module で、Worker が自分の
 D1 へスキーマを適用します。ルートの`main.tf`は公開済みの成果物を置く手動セルフホスト用で、
@@ -72,28 +72,29 @@ D1 へスキーマを適用します。ルートの`main.tf`は公開済みの�
 
 ### Takosumi でインストール
 
-Takosumi の「新しいアプリ」または `/install` 画面へ、次の Git URL だけを渡します。
+Takosumi の「新しいアプリ」または `/install` 画面へ、次の URL を渡します。
 
 ```text
-https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftako0614%2Fyurucommu.git
+https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1
 ```
 
 Takosumi は同じ Git revision の OpenTofu tree を読み、実在する root module と
-各 module が必要とする Provider を導出します。このリポジトリにはルート、
-`deploy/cloudflare`、`deploy/takoform` の3候補があるため、インストール画面で実行先を
-選びます。Cloudflare 接続で直接入れる場合は `deploy/cloudflare` を選びます
+各 module が必要とする Provider を導出します。このリポジトリの公式モジュールは
+`deploy/takoform-edge-v1`（Takoform v1 / Edge 1.0 Host 向け）、`deploy/cloudflare`
+（Cloudflare 接続からの直接インストール向け）、ルートの `main.tf`（手動 Cloudflare
+セルフホスト向け）です。Cloudflare 接続で直接入れる場合は `deploy/cloudflare` を選びます
 （[説明](deploy/cloudflare/README.md)）。追加の
 source-options 文書はありません。必要な場合だけ ref、module path、サービス名を
 調整します。
 
 このリポジトリが宣言するインストール先は、[`.well-known/tcs.json`](.well-known/tcs.json)
-の `modulePath` とサイトの install link が指す `deploy/takoform` です。ルートの
+の `modulePath` とサイトの install link が指す `deploy/takoform-edge-v1` です。ルートの
 `main.tf` は Cloudflare へ直接置くための別 adapter で、Takoserver の install 先では
-ありません。`deploy/takoform` は Takoform Provider `4.1.0` を固定するので、ホストは
-その release が宣言する FormRef を宣言している必要があります。記録は
-[`deploy/takoform/host-support-profile.json`](deploy/takoform/host-support-profile.json)
-にあり、`bun run check` が module の pin、release identity、サイトの install ref を
-その記録と突き合わせます。
+ありません。`deploy/takoform-edge-v1` は `takos-inc/edge`（`~> 1.0`、ロック版 `1.0.1`）を
+使用し、Edge Forms `1.0.0` を実装する Takoform v1 Host（`https://api.takoserver.com` など）に
+デプロイします。現行の `v2.5.4` リリースは、`v2.5.2` で公開済みの不変 Edge v1 アーティファクト
+（`worker-manifest.json`・`schema-manifest.json`）をそのまま再利用しており、`bun run check` が
+`.well-known/tcs.json`、サイトの install link、リリース整合性を検証します。
 
 一覧画面に Yurucommu が表示される Takosumi ホストでも、同じ Git URL と tree scanへ
 進みます。一覧は見つけやすくする入口であり、別の配布物や module authority では
@@ -131,7 +132,7 @@ Push gateway token は受け付けません。認証不要の Push gateway は U
 利用者の権限を確認してください。
 
 管理用の定義が作るものと、ホスト側が用意するものは
-[`deploy/takoform/README.md`](deploy/takoform/README.md) にまとめています。
+[`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md) にまとめています。
 
 ### Cloudflare でセルフホスト
 
@@ -222,11 +223,10 @@ Yurucommu は、実行先が変わっても次の役割を必要とします。
 | 定期実行               | 期限切れデータの整理                         | 1時間ごとの Cron Trigger              |
 | HTTP サービス          | Web アプリと API                             | Worker                                |
 
-データベースのスキーマは `@takosjp/yurucommu-core` が管理します。Takosumi の管理経路は
-[`deploy/takoform/migrations/schema-bundle.json`](deploy/takoform/migrations/schema-bundle.json)
-で、インストール済みかつロック済みの core パッケージから生成した SQL 本文と各ハッシュを
-1つの自己完結したバンドルとして固定します。選択されたホストはデータベースリソースの
-Apply中にスキーマを収束させ、完了するまでそのリソースをReadyにしません。
+データベースのスキーマは `@takosjp/yurucommu-core` が管理します。`deploy/takoform-edge-v1` は、
+インストール済みかつロック済みの core パッケージから生成した不変の SQL マイグレーション
+JSON マニフェスト（`schema-manifest.json`）を `edge_sqlite_migration_set` /
+`edge_sqlite_migration_application` で参照し、ホストがデータベースへスキーマを適用します。
 Cloudflare のセルフホストでは、運用者が同じマイグレーション履歴と復旧手順を管理します。
 
 Web アプリは Solid と Vite で構築されています。サーバーの ActivityPub、認証、API、
@@ -259,7 +259,8 @@ push gateway は、ネイティブアプリの端末へ送る場合と、以前�
 以前の `notification_push_web_push_public_key` 入力は廃止しました（core 4.2.0 以降は
 手入力の鍵を無視します）。
 
-`deploy/takoform` はプッシュ通知の Secret を状態へ保存しません。Takosumi などの
+`deploy/takoform-edge-v1` はプッシュ通知の Secret を Write-Only 入力（`private_inputs_wo`）で
+渡し、`edge_worker_version` の状態へ保存しません。Takosumi などの
 管理ホストが push gateway を提供する場合は、URL と、必要な場合だけ token を
 実行時設定として安全に渡します。
 
@@ -456,7 +457,7 @@ Worker surface の実行環境には `git`、`bun`、`node`、`tofu` と、上�
 - [`scripts/dev-mock-server.ts`](scripts/dev-mock-server.ts) — ローカル用モック API
 - [`scripts/build-yurucommu-worker.ts`](scripts/build-yurucommu-worker.ts) — Worker のビルド
 - [`scripts/yurucommu-worker-entry.ts`](scripts/yurucommu-worker-entry.ts) — Worker の実行時 entry
-- [`deploy/takoform/`](deploy/takoform/) — Takosumi などの管理ホスト向け定義
+- [`deploy/takoform-edge-v1/`](deploy/takoform-edge-v1/) — Takosumi・Takoserver などの Takoform v1 / Edge 1.0 Host 向け定義（`takos-inc/edge` `1.0.1`）
 - [`deploy/cloudflare/`](deploy/cloudflare/) — Takosumi の Cloudflare 接続から直接入れる定義
 - [`main.tf`](main.tf) — Cloudflare セルフホスト用 OpenTofu モジュール
 - [`site/`](site/) — `yurucommu.com` の静的サイト、ヘルプ、仕様

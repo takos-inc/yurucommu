@@ -1,6 +1,6 @@
-# Yurucommu on `takos-inc/edge` `1.0.0`
+# Yurucommu on `takos-inc/edge` `1.0.1`
 
-This OpenTofu module deploys Yurucommu onto any Takoform `1.0` Host implementing the `takos-inc/edge` `~> 1.0` Forms (including managed Takoserver at `https://api.takoserver.com`).
+This OpenTofu module deploys Yurucommu onto any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `1.0.0` using provider `takos-inc/edge` `~> 1.0` (locked at `1.0.1`, including managed Takoserver at `https://api.takoserver.com`).
 
 ## Resources provisioned
 
@@ -21,6 +21,8 @@ Production Takoserver `v2.0.0` fetches `WorkerBundle/1.0.0` and `SQLiteMigration
 - **Strict JSON manifests** (not `.tgz`):
   - `worker-manifest.json`: `{ "entrypoint": "yurucommu-worker.js", "files": [{ "path", "url", "sha256", "mediaType": "application/javascript+module" }] }`
   - `schema-manifest.json`: `{ "files": [{ "path": "migrations/...", "url", "sha256", "mediaType": "application/sql" }, ...] }`
+
+`deploy/takoform-edge-v1/variables.tf` pins the immutable `v2.5.2` Edge v1 artifact manifests (`https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json` and `schema-manifest.json`). Release `v2.5.4` intentionally reuses these exact immutable `v2.5.2` Edge v1 artifacts because the compiled Worker bundle and SQL schema are unchanged.
 
 Build the exact publishable artifact directory and verify SHA-256 digests:
 
@@ -46,7 +48,13 @@ All secrets (`ENCRYPTION_KEY`, `YURUCOMMU_SESSION_HASH_SALT`, optional CLI `AUTH
 
 ## CLI quickstart
 
-Takoserver meters `ModuleWorker`, `EdgeKVNamespace`, `SQLiteDatabase`, `ObjectBucket`, and `AtLeastOnceQueue` resources, so `takos-inc/edge` `1.0.0` requires an active Allowance ID (`TAKOFORM_ALLOWANCE_ID`) alongside your Host endpoint and token — even when staying within Takoserver's `$1.50/month` free credit. Create an Allowance in Takoserver (or via the Takoserver Allowances API) and export its ID before running `tofu apply`:
+### Allowance setup (required on Takoserver)
+
+Takoserver meters `ModuleWorker`, `EdgeKVNamespace`, `SQLiteDatabase`, `ObjectBucket`, and `AtLeastOnceQueue` resources against an organization Settlement Allowance, even when staying within Takoserver's `$1.50/month` free personal org credit. Because of this, `takos-inc/edge` `1.0.1` requires an active `TAKOFORM_ALLOWANCE_ID` alongside `TAKOFORM_ENDPOINT` and `TAKOFORM_TOKEN`.
+
+Before running `tofu apply` from the CLI:
+1. Sign in to Takoserver (`https://api.takoserver.com`) and create a Personal Access Token (`TAKOFORM_TOKEN`).
+2. Create or locate an active Allowance for your organization in Takoserver (via the Takoserver console or Allowances API) and copy its ID to `TAKOFORM_ALLOWANCE_ID`.
 
 ```bash
 export TAKOFORM_ENDPOINT="https://api.takoserver.com"

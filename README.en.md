@@ -7,7 +7,7 @@ a fresh value securely (for example, `openssl rand -hex 32`) and preserve the
 exact existing value on update; changing it can require users to log in again.
 Direct managed install's sealed input delivery remains unqualified. The portable
 manifest declares a generated-secret binding for fresh installs. Updating an
-existing Capsule requires separate platform custody/migration evidence because
+existing managed installation requires separate platform custody/migration evidence because
 a changed generated-secret profile may also regenerate its encryption key.
 
 日本語: [README.md](README.md)
@@ -63,15 +63,16 @@ YURUCOMMU_DEV_PROXY_TARGET=http://localhost:8787 bun run dev
 
 ## Choose where to run it
 
-| Goal                                           | Use                                                | Data location                                |
-| ---------------------------------------------- | -------------------------------------------------- | -------------------------------------------- |
-| Try the UI                                     | `bun run dev:mock`                                 | Memory; cleared on exit                      |
-| Run on Takoserver                              | [`deploy/takoform`](deploy/takoform/README.md)     | Independent Resources provided by Takoserver |
-| Install straight onto Cloudflare from Takosumi | [`deploy/cloudflare`](deploy/cloudflare/README.md) | Your D1, R2, Workers KV, and Queues          |
-| Self-host on Cloudflare                        | Root `main.tf` or `wrangler.jsonc`                 | D1, R2, Workers KV, and Queues               |
+| Goal                                           | Use                                                            | Data location                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Try the UI                                     | `bun run dev:mock`                                             | Memory; cleared on exit                                          |
+| Run on Takoserver (Takoform v1 Host)           | [`deploy/takoform-edge-v1`](deploy/takoform-edge-v1/README.md) | Independent Resources provided by Takoserver or compatible Hosts |
+| Install straight onto Cloudflare from Takosumi | [`deploy/cloudflare`](deploy/cloudflare/README.md)             | Your D1, R2, Workers KV, and Queues                              |
+| Self-host on Cloudflare                        | Root `main.tf` or `wrangler.jsonc`                             | D1, R2, Workers KV, and Queues                                   |
 
 Yurucommu owns the logical resource roles and connection names. The
-`deploy/takoform` module maps that same contract to a Takoform host;
+`deploy/takoform-edge-v1` module maps that same contract to a Takoform v1 Host
+(`takos-inc/edge` `1.0.1`);
 `deploy/cloudflare` and the root `main.tf` map it to direct Cloudflare.
 `deploy/cloudflare` is the module Takosumi installs through a Cloudflare
 connection, and its Worker applies the schema to its own D1 database. The root
@@ -81,29 +82,30 @@ ordinary OpenTofu module; product code does not know which adapter was chosen.
 
 ### Install on Takosumi
 
-Pass the Git URL to Takosumi's New app or `/install` screen. The site CTA uses
-this same canonical entrypoint:
+Pass the Git URL and module path to Takosumi's New app or `/install` screen.
+The site CTA uses this same canonical entrypoint:
 
 ```text
-https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftako0614%2Fyurucommu.git
+https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1
 ```
 
 Takosumi scans the OpenTofu tree at one Git revision and derives the real root
-modules and each module's Provider requirements. This repository has three
-candidates, the root, `deploy/cloudflare`, and `deploy/takoform`, so the install
-screen asks which one to run. Choose `deploy/cloudflare` to install with a
-Cloudflare connection ([details](deploy/cloudflare/README.md)). There is no separate source-options document. Adjust the ref,
-module path, or service name only when needed.
+modules and each module's Provider requirements. The canonical modules in this
+repository are `deploy/takoform-edge-v1` (for Takoform v1 / Edge 1.0 Hosts),
+`deploy/cloudflare` (for installing directly with a Cloudflare connection, see
+[details](deploy/cloudflare/README.md)), and the root `main.tf` (for manual
+Cloudflare self-hosting). There is no separate source-options document. Adjust
+the ref, module path, or service name only when needed.
 
-The install destination this repository declares is `deploy/takoform`, named by
-[`.well-known/tcs.json`](.well-known/tcs.json) `modulePath` and by the site
-install link. The root `main.tf` is the separate direct-Cloudflare adapter, not
-a Takoserver install target. `deploy/takoform` pins Takoform Provider `4.1.0`,
-so the Host has to declare the FormRefs that release emits; the recorded Host
-declaration is
-[`deploy/takoform/host-support-profile.json`](deploy/takoform/host-support-profile.json),
-and `bun run check` compares that record, the module pin, the release identity,
-and the site install ref against each other.
+The install destination this repository declares is `deploy/takoform-edge-v1`,
+named by [`.well-known/tcs.json`](.well-known/tcs.json) `modulePath` and by the
+site install links. The root `main.tf` is the separate direct-Cloudflare
+adapter, not a Takoserver install target. `deploy/takoform-edge-v1` uses
+`takos-inc/edge` (`~> 1.0`, locked at `1.0.1`) against any Takoform v1 Host
+implementing Edge Forms `1.0.0` (including `https://api.takoserver.com`). The
+`v2.5.4` release reuses the immutable `v2.5.2` Edge v1 artifacts
+(`worker-manifest.json` and `schema-manifest.json`), and `bun run check`
+verifies `.well-known/tcs.json`, the site install links, and release identity.
 
 If a Takosumi host lists Yurucommu in its browse screen, that entry enters the
 same Git URL and tree scan. The list is a discovery shortcut, not a different
@@ -141,7 +143,7 @@ Automation can also read the ordinary `launch_url` and `api_url` OpenTofu
 outputs. If the Apps screen has no link, check the Apply result, readiness of
 `WorkerDeployment` and `WorkerEndpoint`, `launch_url`, and the installer's access.
 
-See [`deploy/takoform/README.md`](deploy/takoform/README.md) for the resources
+See [`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md) for the resources
 declared by the app and the configuration that remains the host's
 responsibility.
 
@@ -240,14 +242,13 @@ Yurucommu needs the following roles on every supported host:
 | Scheduler       | Removal of expired data                                    | Hourly Cron Trigger            |
 | HTTP service    | Web app and API                                            | Worker                         |
 
-`@takosjp/yurucommu-core` owns the database schema. The Takosumi-managed path
-pins one self-contained bundle generated from the exact installed and locked
-core package, including every SQL body and digest, in
-[`deploy/takoform/migrations/schema-bundle.json`](deploy/takoform/migrations/schema-bundle.json),
-then asks the selected host to converge the schema as part of the database
-resource Apply. The database is not Ready until that finishes. The person
-maintaining a Cloudflare self-host owns the equivalent migration history and
-recovery procedure.
+`@takosjp/yurucommu-core` owns the database schema. The `deploy/takoform-edge-v1`
+module references the immutable SQL migration JSON manifest
+(`schema-manifest.json`, generated from the locked core package) via
+`edge_sqlite_migration_set` and `edge_sqlite_migration_application` so the Host
+applies migrations before the Worker version starts. The person maintaining a
+Cloudflare self-host owns the equivalent migration history and recovery
+procedure.
 
 The web app uses Solid and Vite. `@takosjp/yurucommu-core` supplies the
 ActivityPub, authentication, API, and database behavior, while
@@ -283,9 +284,10 @@ have not moved yet. The Cloudflare OpenTofu path configures it with:
 The former `notification_push_web_push_public_key` input is gone (core 4.2.0
 and later ignore a hand-entered key).
 
-`deploy/takoform` does not put push secrets in state. A managed host that
-offers a push gateway must inject its URL at runtime, together with a token
-only when the gateway requires one.
+`deploy/takoform-edge-v1` delivers push gateway secrets via write-only
+`private_inputs_wo` and never stores them in `edge_worker_version` state. A
+managed host that offers a push gateway must inject its URL at runtime, together
+with a token only when the gateway requires one.
 
 ## Source follow-up after a distribution release
 
@@ -485,7 +487,7 @@ documentation.
 - [`scripts/dev-mock-server.ts`](scripts/dev-mock-server.ts) — local mock API
 - [`scripts/build-yurucommu-worker.ts`](scripts/build-yurucommu-worker.ts) — Worker build
 - [`scripts/yurucommu-worker-entry.ts`](scripts/yurucommu-worker-entry.ts) — Worker runtime entry
-- [`deploy/takoform/`](deploy/takoform/) — definition for Takosumi and other managed hosts
+- [`deploy/takoform-edge-v1/`](deploy/takoform-edge-v1/) — definition for Takosumi and Takoform v1 / Edge 1.0 Hosts (`takos-inc/edge` `1.0.1`)
 - [`deploy/cloudflare/`](deploy/cloudflare/) — direct Cloudflare install through a Takosumi Cloudflare connection
 - [`main.tf`](main.tf) — OpenTofu module for Cloudflare self-hosting
 - [`site/`](site/) — static `yurucommu.com` site, help, and protocol documents
