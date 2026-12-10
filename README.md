@@ -49,16 +49,16 @@ YURUCOMMU_DEV_PROXY_TARGET=http://localhost:8787 bun run dev
 
 ### 2. Docker Compose (Self-Host)
 
-Run Yurucommu as a single container backed by SQLite WAL and a persistent volume with automatic migrations:
+Run Yurucommu as a single non-root (`bun`) container backed by SQLite WAL and a persistent volume via the product-owned entrypoint (`deploy/docker/server.ts`), with automatic migrations and fail-closed secret/auth validation:
 
 ```bash
 cp deploy/docker/.env.example deploy/docker/.env
-# Generate ENCRYPTION_KEY and YURUCOMMU_SESSION_HASH_SALT with `openssl rand -hex 32`
-# and set AUTH_PASSWORD_HASH (or OIDC) and APP_URL in deploy/docker/.env
+# Generate ENCRYPTION_KEY and YURUCOMMU_SESSION_HASH_SALT with `openssl rand -hex 32`,
+# uncomment AUTH_PASSWORD_HASH (or configure OIDC), and set APP_URL in deploy/docker/.env
 docker compose -f deploy/docker/compose.yml up -d --build
 ```
 
-Verify with `curl -fsS http://localhost:3000/readyz`. See [`deploy/docker/README.md`](deploy/docker/README.md) for persistence, reverse-proxy (`TAKOS_TRUST_PROXY`), and backup notes.
+The container binds `127.0.0.1:3000` by default (`YURUCOMMU_BIND_HOST`) and health-checks `/readyz`. Verify with `curl -fsS http://127.0.0.1:3000/readyz`. See [`deploy/docker/README.md`](deploy/docker/README.md) for persistence, reverse-proxy (`TAKOS_TRUST_PROXY`), and backup notes.
 
 ### 3. Takoform Edge v1 / Takosumi
 
@@ -112,7 +112,7 @@ Additional checks:
 ```bash
 bun run check:site                                      # verify site-src/ -> site/ parity and formatting
 bun run smoke:release-browser -- dist/yurucommu-worker.js  # full Chrome E2E against built Worker
-docker compose -f deploy/docker/compose.yml config      # validate Docker Compose config
+docker compose -f deploy/docker/compose.yml config      # validate Docker Compose config (requires ENCRYPTION_KEY & YURUCOMMU_SESSION_HASH_SALT)
 ```
 
 ## Troubleshooting

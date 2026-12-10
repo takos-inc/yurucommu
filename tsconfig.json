@@ -21,6 +21,7 @@
     "vite.config.ts",
     "shims",
     "scripts",
-    "tests/e2e-hosted"
+    "tests/e2e-hosted",
+    "deploy/docker"
   ]
 }
