@@ -174,8 +174,11 @@ export function SettingsPage() {
           emptyLabel={t("settings.noBlockedUsers")}
           actionLabel={t("settings.unblock")}
           loading={personalModeration.blocked.loading()}
+          loadFailed={personalModeration.blocked.loadFailed()}
+          pendingIds={personalModeration.blocked.pendingIds()}
           users={personalModeration.blocked.users()}
           onBack={() => setActiveSection("main")}
+          onRetry={personalModeration.blocked.refresh}
           onAction={personalModeration.blocked.remove}
           t={t}
         />
@@ -187,8 +190,11 @@ export function SettingsPage() {
           emptyLabel={t("settings.noMutedUsers")}
           actionLabel={t("settings.unmute")}
           loading={personalModeration.muted.loading()}
+          loadFailed={personalModeration.muted.loadFailed()}
+          pendingIds={personalModeration.muted.pendingIds()}
           users={personalModeration.muted.users()}
           onBack={() => setActiveSection("main")}
+          onRetry={personalModeration.muted.refresh}
           onAction={personalModeration.muted.remove}
           t={t}
         />
