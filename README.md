@@ -60,7 +60,7 @@ docker compose -f deploy/docker/compose.yml up -d --build
 
 The container binds `127.0.0.1:3000` by default (`YURUCOMMU_BIND_HOST`) and health-checks `/readyz`. Verify with `curl -fsS http://127.0.0.1:3000/readyz`. See [`deploy/docker/README.md`](deploy/docker/README.md) for persistence, reverse-proxy (`TAKOS_TRUST_PROXY`), and backup notes.
 
-### 3. Takoform Edge v1 / Takosumi
+### 3. Takoform Edge v1 / Takosumi v2.6 (Recommended)
 
 Pass the canonical repository URL and Edge v1 module path to Takosumi's `/install` screen (matching [`.well-known/tcs.json`](.well-known/tcs.json)):
 
@@ -68,7 +68,7 @@ Pass the canonical repository URL and Edge v1 module path to Takosumi's `/instal
 https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1
 ```
 
-`deploy/takoform-edge-v1` targets any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `1.0.0` (including managed Takoserver at `https://api.takoserver.com`) using `takos-inc/edge` (`~> 1.0`, locked at `1.0.1`). Secrets are delivered via write-only `private_inputs_wo` and never stored in `edge_worker_version` state.
+`deploy/takoform-edge-v1` targets any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `1.0.0` (including managed Takoserver at `https://api.takoserver.com`) using `takos-inc/edge` (`~> 1.0`, locked at `1.0.1`). `variables.tf` pins the immutable Edge v1 Worker and SQLite migration manifests by URL and SHA-256 digest, and secrets are delivered via write-only `private_inputs_wo` so they are never stored in `edge_worker_version` state.
 
 For CLI deployment (`tofu -chdir=deploy/takoform-edge-v1 apply`), Takoserver requires `TAKOFORM_ENDPOINT`, `TAKOFORM_TOKEN`, and an active `TAKOFORM_ALLOWANCE_ID` (even within the `$1.50/month` free personal org credit). See [`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md).
 
@@ -133,3 +133,8 @@ docker compose -f deploy/docker/compose.yml config      # validate Docker Compos
 - [`main.tf`](main.tf) and [`wrangler.jsonc`](wrangler.jsonc) — Manual Cloudflare self-host configs
 - [`site-src/`](site-src/) and [`site/`](site/) — `yurucommu.com` static site source and generated output ([`site/DEPLOY.md`](site/DEPLOY.md))
 - [`docs/`](docs/) — Product ownership, integration, and qualification notes
+
+## Security & License
+
+- **Security**: Each instance enforces a single-owner trust model ([`docs/product/single-owner.md`](docs/product/single-owner.md)), fail-closed session/auth validation, SSRF-hardened ActivityPub federation, and write-only `private_inputs_wo` secrets on Edge v1. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
+- **License**: AGPL-3.0-only. See [`LICENSE`](LICENSE).

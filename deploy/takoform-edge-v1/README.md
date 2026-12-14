@@ -67,3 +67,11 @@ export TF_VAR_session_hash_salt="$(openssl rand -hex 32)"
 tofu -chdir=deploy/takoform-edge-v1 init
 tofu -chdir=deploy/takoform-edge-v1 apply
 ```
+
+## Validation
+
+```bash
+tofu -chdir=deploy/takoform-edge-v1 init -backend=false -lockfile=readonly
+tofu -chdir=deploy/takoform-edge-v1 validate
+tofu -chdir=deploy/takoform-edge-v1 test
+```

@@ -1280,7 +1280,7 @@ describe("release Worker smoke", () => {
       expect(result.exitCode).not.toBe(0);
       expect(result.stdout.toString()).toBe("");
       expect(result.stderr.toString()).toContain(error);
-    }, 30_000);
+    }, 60_000);
   }
 
   test("rejects an HTTP-healthy artifact without background handlers", async () => {

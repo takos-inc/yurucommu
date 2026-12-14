@@ -6,14 +6,15 @@
   "surface": "service",
   "provider": "edge",
   "category": "social",
+  "tags": ["social", "community", "activitypub", "fediverse"],
   "suggestedName": "yurucommu",
   "name": {
     "ja": "yurucommu",
     "en": "yurucommu"
   },
   "description": {
-    "ja": "自分でホストできるコミュニティアプリです。",
-    "en": "A self-hostable community app."
+    "ja": "フィード・ストーリー・コミュニティ・DM と ActivityPub 連合を備えたセルフホスト可能なコミュニティアプリです。",
+    "en": "A self-hostable, single-owner community app with feeds, stories, DMs, and ActivityPub federation."
   },
   "badge": {
     "ja": "追加候補",

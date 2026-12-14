@@ -7,7 +7,7 @@ import {
 } from "../../lib/api.ts";
 import type { Actor } from "../../types/index.ts";
 
-interface PersonalModerationListOptions {
+export interface PersonalModerationListOptions {
   fetchUsers: () => Promise<Actor[]>;
   removeUser: (userApId: string) => Promise<unknown>;
   loadError: string;
@@ -19,56 +19,88 @@ interface PersonalModerationFailureHandlers {
   onRemoveFailure: () => void;
 }
 
+export function createPersonalModerationList({
+  fetchUsers,
+  removeUser,
+  loadError,
+  removeError,
+  onLoadFailure,
+  onRemoveFailure,
+}: PersonalModerationListOptions & PersonalModerationFailureHandlers) {
+  const [users, setUsers] = createSignal<Actor[]>([]);
+  const [loading, setLoading] = createSignal(false);
+  const [loadFailed, setLoadFailed] = createSignal(false);
+  const [pendingIds, setPendingIds] = createSignal<ReadonlySet<string>>(
+    new Set(),
+  );
+  let refreshSeq = 0;
+
+  const refresh = () => {
+    const seq = ++refreshSeq;
+    setLoadFailed(false);
+    if (users().length === 0) setLoading(true);
+    return fetchUsers()
+      .then((nextUsers) => {
+        if (seq !== refreshSeq) return;
+        setUsers(nextUsers);
+        setLoadFailed(false);
+      })
+      .catch((error) => {
+        if (seq !== refreshSeq) return;
+        console.error(loadError, error);
+        setLoadFailed(true);
+        onLoadFailure();
+      })
+      .finally(() => {
+        if (seq === refreshSeq) setLoading(false);
+      });
+  };
+
+  const remove = async (userApId: string) => {
+    if (pendingIds().has(userApId)) return;
+    setPendingIds((previous) => new Set(previous).add(userApId));
+    try {
+      await removeUser(userApId);
+      // Invalidate any in-flight refresh that started before this removal so it
+      // cannot reintroduce the removed user.
+      refreshSeq += 1;
+      setUsers((previous) => previous.filter((u) => u.ap_id !== userApId));
+    } catch (error) {
+      console.error(removeError, error);
+      onRemoveFailure();
+    } finally {
+      setPendingIds((previous) => {
+        const next = new Set(previous);
+        next.delete(userApId);
+        return next;
+      });
+    }
+  };
+
+  return { users, loading, loadFailed, pendingIds, refresh, remove };
+}
+
 export function createPersonalModerationLists({
   onLoadFailure,
   onRemoveFailure,
 }: PersonalModerationFailureHandlers) {
-  const createList = ({
-    fetchUsers,
-    removeUser,
-    loadError,
-    removeError,
-  }: PersonalModerationListOptions) => {
-    const [users, setUsers] = createSignal<Actor[]>([]);
-    const [loading, setLoading] = createSignal(false);
-
-    const refresh = () => {
-      if (users().length === 0) setLoading(true);
-      fetchUsers()
-        .then(setUsers)
-        .catch((error) => {
-          console.error(loadError, error);
-          onLoadFailure();
-        })
-        .finally(() => setLoading(false));
-    };
-
-    const remove = async (userApId: string) => {
-      try {
-        await removeUser(userApId);
-        setUsers((previous) => previous.filter((u) => u.ap_id !== userApId));
-      } catch (error) {
-        console.error(removeError, error);
-        onRemoveFailure();
-      }
-    };
-
-    return { users, loading, refresh, remove };
-  };
-
   // Each list retains its own rows and loading flag across section changes.
   return {
-    blocked: createList({
+    blocked: createPersonalModerationList({
       fetchUsers: fetchBlockedUsers,
       removeUser: unblockUser,
       loadError: "Failed to load blocked users:",
       removeError: "Failed to unblock:",
+      onLoadFailure,
+      onRemoveFailure,
     }),
-    muted: createList({
+    muted: createPersonalModerationList({
       fetchUsers: fetchMutedUsers,
       removeUser: unmuteUser,
       loadError: "Failed to load muted users:",
       removeError: "Failed to unmute:",
+      onLoadFailure,
+      onRemoveFailure,
     }),
   };
 }
