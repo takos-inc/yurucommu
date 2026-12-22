@@ -50,7 +50,7 @@ All secrets (`ENCRYPTION_KEY`, `YURUCOMMU_SESSION_HASH_SALT`, optional CLI `AUTH
 
 ### Allowance setup (required on Takoserver)
 
-Takoserver meters `ModuleWorker`, `EdgeKVNamespace`, `SQLiteDatabase`, `ObjectBucket`, and `AtLeastOnceQueue` resources against an organization Settlement Allowance, even when staying within Takoserver's `$1.50/month` free personal org credit. Because of this, `takos-inc/edge` `1.0.1` requires an active `TAKOFORM_ALLOWANCE_ID` alongside `TAKOFORM_ENDPOINT` and `TAKOFORM_TOKEN`.
+Takoserver meters `ModuleWorker`, `EdgeKVNamespace`, `SQLiteDatabase`, `ObjectBucket`, and `AtLeastOnceQueue` resources against an organization Settlement Allowance with an explicit spending cap. Because of this, `takos-inc/edge` `1.0.1` requires an active `TAKOFORM_ALLOWANCE_ID` alongside `TAKOFORM_ENDPOINT` and `TAKOFORM_TOKEN`.
 
 Before running `tofu apply` from the CLI:
 1. Sign in to Takoserver (`https://api.takoserver.com`) and create a Personal Access Token (`TAKOFORM_TOKEN`).
