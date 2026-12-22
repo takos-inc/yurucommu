@@ -310,26 +310,26 @@ describe("install identity", () => {
       repository: {
         ...facts.repository,
         siteHtml: facts.repository.siteHtml.replaceAll(
-          "path=deploy%2Ftakoform-edge-v1",
+          "path=deploy%2Ftakoform-edge-v2",
           "path=.",
         ),
       },
     });
     const report = failures.join("\n");
     expect(report).toContain(
-      `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform-edge-v1`,
+      `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform-edge-v2`,
     );
   });
 });
 
 describe("release identity", () => {
-  test("aligns the website CTA and .well-known/tcs.json with the Edge 1.0.0 module", () => {
+  test("aligns the website CTA and .well-known/tcs.json with the Edge 2.0.0 module", () => {
     const repository = readRepositoryIdentity();
     const link = readSiteInstallLinks(repository.siteHtml)[0]!;
     expect(link.url.searchParams.get("git")).toBe(YURUCOMMU_REPOSITORY);
-    expect(link.url.searchParams.get("path")).toBe("deploy/takoform-edge-v1");
+    expect(link.url.searchParams.get("path")).toBe("deploy/takoform-edge-v2");
     expect(link.url.searchParams.has("ref")).toBe(false);
-    expect(repository.tcs.modulePath).toBe("deploy/takoform-edge-v1");
+    expect(repository.tcs.modulePath).toBe("deploy/takoform-edge-v2");
     expect(repository.tcs.provider).toBe("edge");
   });
 });

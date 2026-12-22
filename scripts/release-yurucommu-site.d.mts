@@ -8,7 +8,7 @@ export type SiteReadback = {
   sha256: string;
 };
 
-export const EDGE_V1_HISTORICAL_MANIFEST_PINS: Readonly<
+export const EDGE_V2_HISTORICAL_MANIFEST_PINS: Readonly<
   Record<
     string,
     Readonly<{
@@ -17,16 +17,16 @@ export const EDGE_V1_HISTORICAL_MANIFEST_PINS: Readonly<
     }>
   >
 >;
-export const EDGE_V1_PUBLISHED_ARTIFACT_VERSIONS: readonly string[];
+export const EDGE_V2_PUBLISHED_ARTIFACT_VERSIONS: readonly string[];
 
-export type EdgeV1R2MirrorEvidence = {
+export type EdgeV2R2MirrorEvidence = {
   bucket: string;
   tags: string[];
   uploaded: number;
   skippedIdentical: number;
 };
 
-export type EdgeV1R2MirrorObject = {
+export type EdgeV2R2MirrorObject = {
   tag: string;
   relPath: string;
   key: string;
@@ -37,11 +37,11 @@ export type EdgeV1R2MirrorObject = {
   cacheControl: string;
 };
 
-export type EdgeV1SiteArtifactsEvidence = {
+export type EdgeV2SiteArtifactsEvidence = {
   version: string;
   prefix: string;
   preservedTags?: string[];
-  r2Mirror?: EdgeV1R2MirrorEvidence;
+  r2Mirror?: EdgeV2R2MirrorEvidence;
   immutableReadbacks?: SiteReadback[];
   publicReadbacks?: SiteReadback[];
 };
@@ -58,7 +58,7 @@ export type SiteReleaseResult = {
   deploymentUrl: string;
   immutableReadback: SiteReadback;
   publicReadback?: SiteReadback;
-  edgeV1Artifacts?: EdgeV1SiteArtifactsEvidence;
+  edgeV2Artifacts?: EdgeV2SiteArtifactsEvidence;
   status: "PUBLISHED";
 };
 
@@ -100,7 +100,7 @@ export type SiteProvider = {
     environment: SiteEnvironment;
     siteRoot: string;
   }) => void | Promise<void>;
-  stageEdgeV1Artifacts?: (input: {
+  stageEdgeV2Artifacts?: (input: {
     repo: string;
     outputDir: string;
     baseUrl: string;
@@ -135,7 +135,7 @@ export type SiteProvider = {
   mirrorToR2?: (input: {
     bucket: string;
     tags: string[];
-    objects: EdgeV1R2MirrorObject[];
+    objects: EdgeV2R2MirrorObject[];
     onFirstWrite?: () => void;
   }) =>
     | void
@@ -143,7 +143,7 @@ export type SiteProvider = {
     | Promise<void | { uploaded: number; skippedIdentical: number }>;
 };
 
-export function readLockedEdgeV1Artifacts(
+export function readLockedEdgeV2Artifacts(
   repo: string,
   baselinePins?: Readonly<
     Record<
@@ -159,7 +159,7 @@ export function readLockedEdgeV1Artifacts(
   { workerManifestSha256: string; schemaManifestSha256: string }
 >;
 
-export function mirrorEdgeV1ArtifactsToR2(options: {
+export function mirrorEdgeV2ArtifactsToR2(options: {
   repo?: string;
   stagingRoot: string;
   tags: readonly string[];
@@ -167,15 +167,15 @@ export function mirrorEdgeV1ArtifactsToR2(options: {
   command?: SiteCommand;
   mirrorHook?: SiteProvider["mirrorToR2"];
   onFirstWrite?: () => void;
-}): Promise<EdgeV1R2MirrorEvidence>;
+}): Promise<EdgeV2R2MirrorEvidence>;
 
 export function parsePagesDeploymentUrl(result: SiteCommandResult): string;
 
 export function deployYurucommuSite(options: {
   repo?: string;
   environment: SiteEnvironment;
-  includeEdgeV1Artifacts?: boolean;
-  preservedEdgeV1ArtifactsDir?: string;
+  includeEdgeV2Artifacts?: boolean;
+  preservedEdgeV2ArtifactsDir?: string;
   hydrateHistoricalFromOrigin?: boolean;
   r2MirrorBucket?: string;
   historicalManifestPins?: Readonly<

@@ -1,6 +1,6 @@
 # Direct Cloudflare OpenTofu Module (`deploy/cloudflare`)
 
-`deploy/cloudflare` deploys Yurucommu directly into a user's Cloudflare account using the official `cloudflare/cloudflare` provider (`5.19.1`), without going through a Takoform Host or Takoserver. It implements the same product resource contract ([`deploy/product-resources.json`](../product-resources.json)) as [`deploy/takoform-edge-v1`](../takoform-edge-v1/README.md).
+`deploy/cloudflare` deploys Yurucommu directly into a user's Cloudflare account using the official `cloudflare/cloudflare` provider (`5.19.1`), without going through a Takoform Host or Takoserver. It implements the same product resource contract ([`deploy/product-resources.json`](../product-resources.json)) as [`deploy/takoform-edge-v2`](../takoform-edge-v2/README.md).
 
 ## Resources Provisioned
 

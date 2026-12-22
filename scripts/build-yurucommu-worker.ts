@@ -15,7 +15,7 @@ import { bundledMigrationsFromSchemaBundle } from "./bundled-d1-migrations.ts";
 import { readCheckedSchemaBundle } from "./generate-schema-bundle.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
 import {
-  TAKOFORM_EDGE_V1_WORKER_PATH,
+  TAKOFORM_EDGE_V2_WORKER_PATH,
   TAKOFORM_V2_WORKER_PATH,
 } from "./yurucommu-worker-output.ts";
 
@@ -33,13 +33,13 @@ const takoformV2EntryFile = new URL(
   "./yurucommu-entry.generated.ts",
   TAKOFORM_V2_WORKER_PATH,
 );
-const takoformEdgeV1ClientDir = new URL(
+const takoformEdgeV2ClientDir = new URL(
   "./client/",
-  TAKOFORM_EDGE_V1_WORKER_PATH,
+  TAKOFORM_EDGE_V2_WORKER_PATH,
 );
-const takoformEdgeV1EntryFile = new URL(
+const takoformEdgeV2EntryFile = new URL(
   "./yurucommu-entry.generated.ts",
-  TAKOFORM_EDGE_V1_WORKER_PATH,
+  TAKOFORM_EDGE_V2_WORKER_PATH,
 );
 const dispatcherCandidateEntryFile = new URL(
   "../actor-candidate/yurucommu-call-dispatcher.ts",
@@ -130,12 +130,13 @@ export function createEntrySource(
   assets: EmbeddedAssets,
   profile: WorkerEntryProfile = "default",
   migrations: readonly BundledD1Migration[] = [],
-  takoformV2 = false,
+  nestedScriptsPrefix = false,
 ): string {
+  const scripts = nestedScriptsPrefix ? "../../../scripts" : "../scripts";
   const actorBindingTypes =
     profile === "actor-candidate"
       ? `import type { Env } from "@takosjp/yurucommu-core/server";
-import type { YurucommuWorkerBindings } from "../scripts/yurucommu-worker-bindings.ts";
+import type { YurucommuWorkerBindings } from "${scripts}/yurucommu-worker-bindings.ts";
 type ActorBindings = YurucommuWorkerBindings & Pick<Env, "REALTIME_STREAM" | "CALL_SIGNALING">;
 `
       : "";
@@ -147,13 +148,8 @@ type ActorBindings = YurucommuWorkerBindings & Pick<Env, "REALTIME_STREAM" | "CA
       : "";
   // This shim serializes build data and selects the explicit Actor-only type
   // and exports. The imported authored module owns all runtime behavior.
-  const scripts = takoformV2 ? "../../../scripts" : "../scripts";
-  const entryImport = takoformV2
-    ? `import { createTakoformV2WorkerEntry } from "${scripts}/yurucommu-takoform-v2-worker.ts";`
-    : 'import { createYurucommuWorkerEntry } from "../scripts/yurucommu-worker-entry.ts";';
-  const factory = takoformV2
-    ? "createTakoformV2WorkerEntry"
-    : `createYurucommuWorkerEntry${actorTypeArgument}`;
+  const entryImport = `import { createYurucommuWorkerEntry } from "${scripts}/yurucommu-worker-entry.ts";`;
+  const factory = `createYurucommuWorkerEntry${actorTypeArgument}`;
   return `${entryImport}
 import type { BundledD1Migration } from "${scripts}/yurucommu-d1-migrations.ts";
 ${actorBindingTypes}
@@ -164,19 +160,19 @@ ${actorExports}`;
 }
 
 export async function buildPortableWorker(
-  target: "takoform-v2" | "edge-v1",
+  target: "takoform-v2" | "edge-v2",
 ): Promise<void> {
   resolveWorkerEntryProfile();
   const migrations = bundledMigrationsFromSchemaBundle(
     await readCheckedSchemaBundle(),
   );
   const clientDir =
-    target === "edge-v1" ? takoformEdgeV1ClientDir : takoformV2ClientDir;
+    target === "edge-v2" ? takoformEdgeV2ClientDir : takoformV2ClientDir;
   const entryFile =
-    target === "edge-v1" ? takoformEdgeV1EntryFile : takoformV2EntryFile;
+    target === "edge-v2" ? takoformEdgeV2EntryFile : takoformV2EntryFile;
   const workerFile =
-    target === "edge-v1"
-      ? TAKOFORM_EDGE_V1_WORKER_PATH
+    target === "edge-v2"
+      ? TAKOFORM_EDGE_V2_WORKER_PATH
       : TAKOFORM_V2_WORKER_PATH;
   await rm(workerFile, { force: true });
   await run(["bun", "run", "build:client", "--outDir", clientDir.pathname]);
@@ -316,8 +312,8 @@ if (import.meta.main) {
       await buildTakoformActorCandidate();
     } else if (process.argv.includes("--dispatcher-candidate-only")) {
       await buildCallDispatcherCandidate();
-    } else if (process.argv.includes("--edge-v1")) {
-      await buildPortableWorker("edge-v1");
+    } else if (process.argv.includes("--edge-v2")) {
+      await buildPortableWorker("edge-v2");
     } else {
       await main(process.argv.includes("--takoform-v2"));
     }

@@ -22,7 +22,7 @@ This repository contains the SolidJS/Vite web client, Worker entrypoint, local m
 | Local development (mock) | `bun run dev:mock` | In-memory (cleared on exit) |
 | Local development (real API) | `bun run dev` + `.env.example` | Connects to existing API (`YURUCOMMU_DEV_PROXY_TARGET`) |
 | Docker Compose (self-host) | [`deploy/docker/`](deploy/docker/README.md) | Bun server + SQLite WAL + local volume (`/data`) |
-| Takoform Edge v1 / Takosumi | [`deploy/takoform-edge-v1/`](deploy/takoform-edge-v1/README.md) | Takoserver or any Takoform v1 Host (`takos-inc/edge` `1.0.1`) |
+| Takoform Edge v2 / Takosumi | [`deploy/takoform-edge-v2/`](deploy/takoform-edge-v2/README.md) | Takoserver or any Takoform v1 Host (`takos-inc/edge` `~> 2.0`) |
 | Cloudflare via Takosumi / OpenTofu | [`deploy/cloudflare/`](deploy/cloudflare/README.md) | Your Cloudflare D1, R2, Workers KV, and Queues (auto-migrating Worker) |
 | Cloudflare direct self-host | Root [`main.tf`](main.tf) or [`wrangler.jsonc`](wrangler.jsonc) | Your Cloudflare D1, R2, Workers KV, and Queues (operator-managed schema) |
 
@@ -60,17 +60,17 @@ docker compose -f deploy/docker/compose.yml up -d --build
 
 The container binds `127.0.0.1:3000` by default (`YURUCOMMU_BIND_HOST`) and health-checks `/readyz`. Verify with `curl -fsS http://127.0.0.1:3000/readyz`. See [`deploy/docker/README.md`](deploy/docker/README.md) for persistence, reverse-proxy (`TAKOS_TRUST_PROXY`), and backup notes.
 
-### 3. Takoform Edge v1 / Takosumi v2.6 (Recommended)
+### 3. Takoform Edge v2 / Takosumi v2.6 (Recommended)
 
-Pass the canonical repository URL and Edge v1 module path to Takosumi's `/install` screen (matching [`.well-known/tcs.json`](.well-known/tcs.json)):
+Pass the canonical repository URL and Edge v2 module path to Takosumi's `/install` screen (matching [`.well-known/tcs.json`](.well-known/tcs.json)):
 
 ```text
-https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1
+https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v2
 ```
 
-`deploy/takoform-edge-v1` targets any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `1.0.0` (including managed Takoserver at `https://api.takoserver.com`) using `takos-inc/edge` (`~> 1.0`, locked at `1.0.1`). `variables.tf` pins the immutable Edge v1 Worker and SQLite migration manifests by URL and SHA-256 digest, and secrets are delivered via write-only `private_inputs_wo` so they are never stored in `edge_worker_version` state.
+`deploy/takoform-edge-v2` targets any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `2.0.0` (including Takoserver at `https://api.takoserver.com`) using `takos-inc/edge` (`~> 2.0`). `variables.tf` pins the immutable Edge `2.0.0` Worker and SQLite migration manifests by URL and SHA-256 digest, the Worker runs natively on Cloudflare-aligned bindings without a v1 shim, and secrets are delivered via write-only `private_inputs_wo` so they are never stored in `edge_worker` state.
 
-For CLI deployment (`tofu -chdir=deploy/takoform-edge-v1 apply`), Takoserver requires `TAKOFORM_ENDPOINT`, `TAKOFORM_TOKEN`, and an active `TAKOFORM_ALLOWANCE_ID` (even within the `$1.50/month` free personal org credit). See [`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md).
+For CLI deployment (`tofu -chdir=deploy/takoform-edge-v2 apply`), Takoserver requires `TAKOFORM_ENDPOINT`, `TAKOFORM_TOKEN`, and an active `TAKOFORM_ALLOWANCE_ID` with an explicit spending cap. See [`deploy/takoform-edge-v2/README.md`](deploy/takoform-edge-v2/README.md).
 
 ### 4. Cloudflare Workers (OpenTofu or Wrangler)
 
@@ -128,7 +128,7 @@ docker compose -f deploy/docker/compose.yml config      # validate Docker Compos
 - [`src/`](src/) — SolidJS web application and Worker runtime helpers
 - [`scripts/`](scripts/) — Build, smoke tests, mock server, and deploy entrypoints
 - [`deploy/docker/`](deploy/docker/) — Self-hosted Docker Compose configuration
-- [`deploy/takoform-edge-v1/`](deploy/takoform-edge-v1/) — Takoform v1 / Edge Forms `1.0.0` module (`takos-inc/edge` `1.0.1`)
+- [`deploy/takoform-edge-v2/`](deploy/takoform-edge-v2/) — Takoform v1 / Edge Forms `2.0.0` module (`takos-inc/edge` `~> 2.0`)
 - [`deploy/cloudflare/`](deploy/cloudflare/) — Direct Cloudflare OpenTofu module (auto-migrating D1)
 - [`main.tf`](main.tf) and [`wrangler.jsonc`](wrangler.jsonc) — Manual Cloudflare self-host configs
 - [`site-src/`](site-src/) and [`site/`](site/) — `yurucommu.com` static site source and generated output ([`site/DEPLOY.md`](site/DEPLOY.md))
@@ -136,5 +136,5 @@ docker compose -f deploy/docker/compose.yml config      # validate Docker Compos
 
 ## Security & License
 
-- **Security**: Each instance enforces a single-owner trust model ([`docs/product/single-owner.md`](docs/product/single-owner.md)), fail-closed session/auth validation, SSRF-hardened ActivityPub federation, and write-only `private_inputs_wo` secrets on Edge v1. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
+- **Security**: Each instance enforces a single-owner trust model ([`docs/product/single-owner.md`](docs/product/single-owner.md)), fail-closed session/auth validation, SSRF-hardened ActivityPub federation, and write-only `private_inputs_wo` secrets on Edge v2. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
 - **License**: AGPL-3.0-only. See [`LICENSE`](LICENSE).

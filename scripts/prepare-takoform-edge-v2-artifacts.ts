@@ -8,11 +8,11 @@ import { SCHEMA_BUNDLE_RELATIVE_PATH } from "./bundled-d1-migrations.ts";
 import { buildPortableWorker } from "./build-yurucommu-worker.ts";
 import { takoformV2Migrations } from "./prepare-takoform-v2-artifacts.ts";
 import {
-  TAKOFORM_EDGE_V1_WORKER_PATH,
+  TAKOFORM_EDGE_V2_WORKER_PATH,
   TAKOFORM_V2_WORKER_ENTRYPOINT as ENTRYPOINT,
 } from "./yurucommu-worker-output.ts";
 
-export { TAKOFORM_EDGE_V1_WORKER_PATH };
+export { TAKOFORM_EDGE_V2_WORKER_PATH };
 
 const SCHEMA_PATH = new URL(
   "../" + SCHEMA_BUNDLE_RELATIVE_PATH,
@@ -22,7 +22,7 @@ const SCHEMA_PATH = new URL(
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_AGGREGATE_BYTES = 128 * 1024 * 1024;
-const MAX_FILE_COUNT = 512;
+const MAX_FILE_COUNT = 2048;
 const MAX_URL_BYTES = 8192;
 
 const RESERVED_HOST_SUFFIXES = [
@@ -36,13 +36,13 @@ const RESERVED_HOST_SUFFIXES = [
   ".example",
 ] as const;
 
-export const EDGE_V1_ARTIFACT_FORM_URLS = {
-  worker: "https://edge.forms.takoform.com/forms/WorkerBundle/1.0.0/",
-  schema: "https://edge.forms.takoform.com/forms/SQLiteMigrationSet/1.0.0/",
+export const EDGE_V2_ARTIFACT_FORM_URLS = {
+  worker: "https://edge.forms.takoform.com/forms/Worker/2.0.0/",
+  schema: "https://edge.forms.takoform.com/forms/SQLiteMigration/2.0.0/",
 } as const;
 
-export const EDGE_V1_DEFAULT_ARTIFACT_BASE_URL =
-  "https://yurucommu.com/artifacts/edge-v1/v2.5.2/";
+export const EDGE_V2_DEFAULT_ARTIFACT_BASE_URL =
+  "https://yurucommu.com/artifacts/edge-v2/v2.5.4/";
 
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 
@@ -121,26 +121,26 @@ function artifactRoot(baseUrl: string): URL {
 
 function assertPortableWorkerBundle(source: string): void {
   const forbiddenImport =
-    /(?:^|[;\n])\s*import(?:\s+[^'"]*?\s+from)?\s*["'](?:node:|cloudflare:)[^"']+["']/mu;
+    /(?:^|[;\n])\s*import(?:\s+[^'"]*?\s+from)?\s*["']cloudflare:[^"']+["']/mu;
   const match = forbiddenImport.exec(source);
   if (match) {
     throw new Error(
-      `Edge 1.0.0 portable worker bundle must not import node:* or cloudflare:* modules (found: ${match[0].trim()})`,
+      `Edge 2.0.0 Worker bundle must not import proprietary cloudflare:* modules (found: ${match[0].trim()})`,
     );
   }
 }
 
-export async function prepareTakoformEdgeV1Publication(
+export async function prepareTakoformEdgeV2Publication(
   output: string,
   baseUrl: string,
-  worker = TAKOFORM_EDGE_V1_WORKER_PATH,
+  worker = TAKOFORM_EDGE_V2_WORKER_PATH,
   schema = SCHEMA_PATH,
 ) {
   const base = artifactRoot(baseUrl);
   const workerBytes = await readFile(worker);
   if (workerBytes.length === 0 || workerBytes.length > MAX_FILE_BYTES) {
     throw new Error(
-      "WorkerBundle/1.0.0 entrypoint must be between 1 byte and 16 MiB",
+      "Worker/2.0.0 entrypoint must be between 1 byte and 16 MiB",
     );
   }
   const workerSource = assertStrictUtf8WithoutBom(workerBytes, ENTRYPOINT);
@@ -151,18 +151,26 @@ export async function prepareTakoformEdgeV1Publication(
   );
   if (migrations.length === 0 || migrations.length > MAX_FILE_COUNT) {
     throw new Error(
-      `SQLiteMigrationSet/1.0.0 file count must be between 1 and ${MAX_FILE_COUNT}`,
+      `SQLiteMigration/2.0.0 file count must be between 1 and ${MAX_FILE_COUNT}`,
     );
   }
 
   let aggregateMigrationBytes = 0;
   const migrationSizes: number[] = [];
+  let previousPath = "";
   for (const { name, sql } of migrations) {
+    const relPath = `migrations/${name}`;
+    if (previousPath !== "" && !(previousPath < relPath)) {
+      throw new Error(
+        `SQLiteMigration/2.0.0 requires strictly ascending UTF-8 path order (${previousPath} >= ${relPath})`,
+      );
+    }
+    previousPath = relPath;
     if (/^\s*pragma\b/imu.test(sql)) {
-      throw new Error(`SQLiteMigrationSet/1.0.0 forbids PRAGMA in ${name}`);
+      throw new Error(`SQLiteMigration/2.0.0 forbids PRAGMA in ${name}`);
     }
     const bytes = Buffer.from(sql, "utf8");
-    assertStrictUtf8WithoutBom(bytes, `migrations/${name}`);
+    assertStrictUtf8WithoutBom(bytes, relPath);
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_FILE_BYTES) {
       throw new Error(`migration ${name} exceeds 16 MiB limit`);
     }
@@ -188,22 +196,21 @@ export async function prepareTakoformEdgeV1Publication(
   const workerFile = {
     path: ENTRYPOINT,
     ...artifact(ENTRYPOINT, workerBytes),
-    mediaType: "application/javascript+module",
+    moduleType: "esm" as const,
   };
   const schemaFiles = migrations.map(({ name, sql }) => ({
     path: `migrations/${name}`,
     ...artifact(`migrations/${name}`, sql),
-    mediaType: "application/sql",
   }));
 
   const workerJson =
     JSON.stringify({ entrypoint: ENTRYPOINT, files: [workerFile] }) + "\n";
   const schemaJson = JSON.stringify({ files: schemaFiles }) + "\n";
   if (Buffer.byteLength(workerJson, "utf8") > MAX_MANIFEST_BYTES) {
-    throw new Error("WorkerBundle/1.0.0 manifest exceeds 1 MiB");
+    throw new Error("Worker/2.0.0 code manifest exceeds 1 MiB");
   }
   if (Buffer.byteLength(schemaJson, "utf8") > MAX_MANIFEST_BYTES) {
-    throw new Error("SQLiteMigrationSet/1.0.0 manifest exceeds 1 MiB");
+    throw new Error("SQLiteMigration/2.0.0 manifest exceeds 1 MiB");
   }
 
   const artifacts = {
@@ -221,9 +228,16 @@ export async function prepareTakoformEdgeV1Publication(
   // observing a manifest URL can immediately fetch every referenced file with
   // HTTP 200, zero redirects, and identity encoding.
   const files = [
-    { ...workerFile, sizeBytes: workerBytes.byteLength },
+    {
+      path: workerFile.path,
+      url: workerFile.url,
+      sha256: workerFile.sha256,
+      mediaType: "application/javascript+module",
+      sizeBytes: workerBytes.byteLength,
+    },
     ...schemaFiles.map((file, index) => ({
       ...file,
+      mediaType: "application/sql",
       sizeBytes: migrationSizes[index]!,
     })),
     {
@@ -250,20 +264,20 @@ export async function prepareTakoformEdgeV1Publication(
   await writeFile(join(output, schemaManifest), schemaJson);
 
   return {
-    forms: EDGE_V1_ARTIFACT_FORM_URLS,
+    forms: EDGE_V2_ARTIFACT_FORM_URLS,
     artifacts,
     tfvars,
     files,
   };
 }
 
-export async function prepareTakoformEdgeV1Artifacts(
+export async function prepareTakoformEdgeV2Artifacts(
   output: string,
   baseUrl: string,
   worker?: URL,
   schema?: URL,
 ) {
-  const { artifacts, tfvars } = await prepareTakoformEdgeV1Publication(
+  const { artifacts, tfvars } = await prepareTakoformEdgeV2Publication(
     output,
     baseUrl,
     worker,
@@ -289,7 +303,7 @@ if (import.meta.main) {
   const [output, baseUrl] = positional;
   if (!output || !baseUrl || positional.length !== 2) {
     throw new Error(
-      "usage: bun scripts/prepare-takoform-edge-v1-artifacts.ts <new-output-dir> <https-artifact-base-url> [--build] [--publication-inventory | --tfvars]",
+      "usage: bun scripts/prepare-takoform-edge-v2-artifacts.ts <new-output-dir> <https-artifact-base-url> [--build] [--publication-inventory | --tfvars]",
     );
   }
   if (flags.has("--publication-inventory") && flags.has("--tfvars")) {
@@ -298,9 +312,9 @@ if (import.meta.main) {
     );
   }
   if (flags.has("--build")) {
-    await buildPortableWorker("edge-v1");
+    await buildPortableWorker("edge-v2");
   }
-  const result = await prepareTakoformEdgeV1Publication(output, baseUrl);
+  const result = await prepareTakoformEdgeV2Publication(output, baseUrl);
   const payload = flags.has("--publication-inventory")
     ? result
     : flags.has("--tfvars")

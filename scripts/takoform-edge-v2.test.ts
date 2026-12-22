@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertPublicHttpsArtifactUrl,
-  EDGE_V1_ARTIFACT_FORM_URLS,
-  EDGE_V1_DEFAULT_ARTIFACT_BASE_URL,
-  prepareTakoformEdgeV1Publication,
-} from "./prepare-takoform-edge-v1-artifacts.ts";
+  EDGE_V2_ARTIFACT_FORM_URLS,
+  EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
+  prepareTakoformEdgeV2Publication,
+} from "./prepare-takoform-edge-v2-artifacts.ts";
 import { takoformV2Migrations } from "./prepare-takoform-v2-artifacts.ts";
 
 const schemaPath = new URL(
@@ -18,12 +18,12 @@ const schemaPath = new URL(
   import.meta.url,
 );
 
-test("rejects non-public or redirect-unsafe artifact URLs per Takoserver v2.0.0 rules", () => {
+test("rejects non-public or redirect-unsafe artifact URLs per Edge 2.0.0 rules", () => {
   expect(
     assertPublicHttpsArtifactUrl(
-      "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+      "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json",
     ).href,
-  ).toBe("https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json");
+  ).toBe("https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json");
 
   for (const invalid of [
     "http://yurucommu.com/worker-manifest.json",
@@ -46,8 +46,8 @@ test("rejects non-public or redirect-unsafe artifact URLs per Takoserver v2.0.0 
   }
 });
 
-test("prepareTakoformEdgeV1Publication emits exact WorkerBundle/1.0.0 and SQLiteMigrationSet/1.0.0 manifests", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "yuru-edge-v1-test-"));
+test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigration/2.0.0 manifests", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "yuru-edge-v2-test-"));
   const workerFixture = join(scratch, "fixture-worker.js");
   const output = join(scratch, "release");
   try {
@@ -56,19 +56,19 @@ test("prepareTakoformEdgeV1Publication emits exact WorkerBundle/1.0.0 and SQLite
       'export default { async fetch() { return new Response("ok"); } };\n',
       "utf8",
     );
-    const result = await prepareTakoformEdgeV1Publication(
+    const result = await prepareTakoformEdgeV2Publication(
       output,
-      EDGE_V1_DEFAULT_ARTIFACT_BASE_URL,
+      EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
       new URL(`file://${workerFixture}`),
       schemaPath,
     );
 
-    expect(result.forms).toEqual(EDGE_V1_ARTIFACT_FORM_URLS);
+    expect(result.forms).toEqual(EDGE_V2_ARTIFACT_FORM_URLS);
     expect(result.forms.worker).toBe(
-      "https://edge.forms.takoform.com/forms/WorkerBundle/1.0.0/",
+      "https://edge.forms.takoform.com/forms/Worker/2.0.0/",
     );
     expect(result.forms.schema).toBe(
-      "https://edge.forms.takoform.com/forms/SQLiteMigrationSet/1.0.0/",
+      "https://edge.forms.takoform.com/forms/SQLiteMigration/2.0.0/",
     );
 
     // Referenced payloads come strictly before descriptor manifests.
@@ -94,28 +94,36 @@ test("prepareTakoformEdgeV1Publication emits exact WorkerBundle/1.0.0 and SQLite
     expect(Object.keys(workerManifest).sort()).toEqual(["entrypoint", "files"]);
     expect(workerManifest.entrypoint).toBe("yurucommu-worker.js");
     expect(workerManifest.files).toHaveLength(1);
-    expect(workerManifest.files[0]).toMatchObject({
+    expect(workerManifest.files[0]).toEqual({
       path: "yurucommu-worker.js",
-      url: `${EDGE_V1_DEFAULT_ARTIFACT_BASE_URL}yurucommu-worker.js`,
-      mediaType: "application/javascript+module",
+      url: `${EDGE_V2_DEFAULT_ARTIFACT_BASE_URL}yurucommu-worker.js`,
+      sha256: createHash("sha256")
+        .update(await readFile(workerFixture))
+        .digest("hex"),
+      moduleType: "esm",
     });
 
     const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
     expect(Object.keys(schemaManifest)).toEqual(["files"]);
     expect(schemaManifest.files.length).toBeGreaterThanOrEqual(30);
+    let previousPath = "";
     for (const file of schemaManifest.files) {
-      expect(file.mediaType).toBe("application/sql");
+      expect(Object.keys(file).sort()).toEqual(["path", "sha256", "url"]);
       expect(file.path).toMatch(/^migrations\/.+\.sql$/u);
+      if (previousPath !== "") {
+        expect(previousPath < file.path).toBe(true);
+      }
+      previousPath = file.path;
       const bytes = await readFile(join(output, file.path));
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(
         file.sha256,
       );
     }
 
-    // Pinned default schema_manifest_sha256 in deploy/takoform-edge-v1/variables.tf
+    // Pinned default schema_manifest_sha256 in deploy/takoform-edge-v2/variables.tf
     // must match the real schema bundle deterministically.
     const variablesTf = await readFile(
-      new URL("../deploy/takoform-edge-v1/variables.tf", import.meta.url),
+      new URL("../deploy/takoform-edge-v2/variables.tf", import.meta.url),
       "utf8",
     );
     expect(variablesTf).toContain(result.tfvars.schema_manifest_sha256);
@@ -124,8 +132,8 @@ test("prepareTakoformEdgeV1Publication emits exact WorkerBundle/1.0.0 and SQLite
   }
 });
 
-test("rejects worker bundles with BOM or node:/cloudflare: imports", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "yuru-edge-v1-bad-"));
+test("rejects worker bundles with BOM or proprietary cloudflare:* imports", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "yuru-edge-v2-bad-"));
   try {
     const bomWorker = join(scratch, "bom.js");
     await writeFile(
@@ -136,35 +144,35 @@ test("rejects worker bundles with BOM or node:/cloudflare: imports", async () =>
       ]),
     );
     await expect(
-      prepareTakoformEdgeV1Publication(
+      prepareTakoformEdgeV2Publication(
         join(scratch, "out-bom"),
-        EDGE_V1_DEFAULT_ARTIFACT_BASE_URL,
+        EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
         new URL(`file://${bomWorker}`),
         schemaPath,
       ),
     ).rejects.toThrow("UTF-8 BOM");
 
-    const nodeImportWorker = join(scratch, "node-import.js");
+    const cfImportWorker = join(scratch, "cf-import.js");
     await writeFile(
-      nodeImportWorker,
-      'import crypto from "node:crypto";\nexport default { crypto };\n',
+      cfImportWorker,
+      'import { RpcTarget } from "cloudflare:workers";\nexport default { RpcTarget };\n',
       "utf8",
     );
     await expect(
-      prepareTakoformEdgeV1Publication(
-        join(scratch, "out-node"),
-        EDGE_V1_DEFAULT_ARTIFACT_BASE_URL,
-        new URL(`file://${nodeImportWorker}`),
+      prepareTakoformEdgeV2Publication(
+        join(scratch, "out-cf"),
+        EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
+        new URL(`file://${cfImportWorker}`),
         schemaPath,
       ),
-    ).rejects.toThrow("node:* or cloudflare:*");
+    ).rejects.toThrow("cloudflare:*");
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
 });
 
-test("deploy/takoform-edge-v1 HCL stays formatted and keeps legacy deploy/takoform-v2 untouched", async () => {
-  const edgeDir = new URL("../deploy/takoform-edge-v1/", import.meta.url);
+test("deploy/takoform-edge-v2 HCL stays formatted and uses native Edge 2.0.0 resources without v1 shim", async () => {
+  const edgeDir = new URL("../deploy/takoform-edge-v2/", import.meta.url);
   for (const file of [
     "main.tf",
     "variables.tf",
@@ -184,13 +192,17 @@ test("deploy/takoform-edge-v1 HCL stays formatted and keeps legacy deploy/takofo
 
   const mainTf = await readFile(new URL("main.tf", edgeDir), "utf8");
   expect(mainTf).toContain('source  = "registry.opentofu.org/takos-inc/edge"');
-  expect(mainTf).toContain('version = "~> 1.0"');
+  expect(mainTf).toContain('version = "~> 2.0"');
+  expect(mainTf).toContain('resource "edge_worker" "worker"');
+  expect(mainTf).toContain('resource "edge_sqlite_migration" "schema"');
+  expect(mainTf).toContain('resource "edge_queue" "delivery"');
+  expect(mainTf).toContain('resource "edge_cron_trigger" "retention"');
   expect(mainTf).toContain("private_inputs_wo");
   expect(mainTf).toContain("private_inputs_wo_version");
-  expect(mainTf).toMatch(
-    /resource\s+"edge_worker_endpoint"\s+"worker"\s*\{[\s\S]*?depends_on\s*=\s*\[edge_worker_deployment\.worker\]/u,
-  );
-  expect(mainTf).not.toContain("edge_worker_endpoint.worker.url");
+  expect(mainTf).toContain('YURUCOMMU_RUNTIME_LANE = "cloudflare"');
+  expect(mainTf).not.toContain("edge_module_worker");
+  expect(mainTf).not.toContain("edge_worker_endpoint");
+  expect(mainTf).not.toContain("vars_json");
 
   // Every migration executes cleanly under strict foreign keys with zero PRAGMA.
   const migrations = takoformV2Migrations(

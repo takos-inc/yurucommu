@@ -1,0 +1,69 @@
+# Yurucommu on `takos-inc/edge` `~> 2.0`
+
+This OpenTofu module deploys Yurucommu onto any Takoform v1 (`takoform.com/v1`) Host implementing Edge Forms `2.0.0` using provider `registry.opentofu.org/takos-inc/edge` (`~> 2.0`, including Takoserver at `https://api.takoserver.com`).
+
+## Resources Provisioned
+
+- `edge_sqlite_database` (`DB`) and `edge_sqlite_migration` (Host-managed forward-only SQL migrations)
+- `edge_kv_namespace` (`KV`) and `edge_object_bucket` (`MEDIA`)
+- `edge_queue` (`DELIVERY_QUEUE`, `DELIVERY_DLQ`)
+- `edge_worker` (atomic blue/green updates, write-only `private_inputs_wo` + `private_inputs_wo_version`, native `D1Database`/`KVNamespace`/`R2Bucket`/`Queue` bindings, and Host-assigned `url` and `hostname`)
+- `edge_queue_consumer` (both consumers) and `edge_cron_trigger` (`0 * * * *`)
+
+Because Edge Forms `2.0.0` exposes open `workerd` runtime interfaces directly, Yurucommu runs its standard native Worker bundle (`YURUCOMMU_RUNTIME_LANE = "cloudflare"`) with no Edge v1 translation shim.
+
+## Artifact Wire Format and Direct HTTP 200 Hosting
+
+Edge `2.0.0` Hosts fetch `Worker/2.0.0` and `SQLiteMigration/2.0.0` manifests and referenced files anonymously with `redirect: "manual"` and `accept-encoding: identity` over public DNS HTTPS:
+
+- No `3xx` redirects (GitHub Releases `releases/download` 302 redirects are rejected).
+- No `Content-Encoding` other than absent or `identity`.
+- Strict JSON manifests:
+  - `worker-manifest.json`: `{ "entrypoint": "yurucommu-worker.js", "files": [{ "path", "url", "sha256", "moduleType": "esm" }] }`
+  - `schema-manifest.json`: `{ "files": [{ "path": "migrations/...", "url", "sha256" }, ...] }`
+
+`deploy/takoform-edge-v2/variables.tf` pins the immutable `v2.5.4` Edge `2.0.0` manifests (`https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json` and `schema-manifest.json`).
+
+Build the publishable artifact directory and verify SHA-256 digests:
+
+```bash
+bun scripts/prepare-takoform-edge-v2-artifacts.ts \
+  /tmp/yurucommu-edge-v2-artifacts \
+  https://yurucommu.com/artifacts/edge-v2/v2.5.4/ \
+  --build \
+  --publication-inventory
+```
+
+Upload referenced files (`yurucommu-worker.js` and `migrations/*.sql`) before the descriptor manifests (`worker-manifest.json`, `schema-manifest.json`) to an immutable public HTTPS origin returning HTTP `200` with zero redirects.
+
+## Sign-In and Write-Only Secrets
+
+All secrets (`ENCRYPTION_KEY`, `YURUCOMMU_SESSION_HASH_SALT`, optional CLI `AUTH_PASSWORD_HASH`, and optional `YURUCOMMU_NOTIFICATION_PUSH_GATEWAY_TOKEN`) are delivered via OpenTofu write-only `private_inputs_wo` + `private_inputs_wo_version` and are never written to `edge_worker` state.
+
+- Takosumi OIDC install: Takosumi wires `takosumi_accounts_issuer_url`, `takosumi_accounts_client_id`, and `takosumi_accounts_owner_sub` (forwarded to `TAKOSUMI_ACCOUNTS_ISSUER_URL`, `TAKOSUMI_ACCOUNTS_CLIENT_ID`, and `OIDC_OWNER_SUB`) with no password stored in Takosumi. `ENCRYPTION_KEY` and `YURUCOMMU_SESSION_HASH_SALT` are generated once via `random_bytes`.
+- CLI password and zero-secret state: supply `encryption_key` (64 lowercase hex chars), `session_hash_salt`, and `auth_password_hash` via `TF_VAR_*` or a secret manager; `random_bytes` count drops to `0`, leaving zero secret material in OpenTofu state.
+- Secret rotation: pass updated secret values and increment `private_inputs_version` (for example `"2"`). OpenTofu sends a full `privateInputs` replacement to `edge_worker` and the Host activates the updated revision atomically.
+
+## CLI Quickstart
+
+Takoserver meters Edge `2.0.0` resources against an organization Settlement Allowance with an explicit spending cap. Set `TAKOFORM_ALLOWANCE_ID` alongside `TAKOFORM_ENDPOINT` and `TAKOFORM_TOKEN` before running `tofu apply`:
+
+```bash
+export TAKOFORM_ENDPOINT="https://api.takoserver.com"
+export TAKOFORM_TOKEN="<your-host-token>"
+export TAKOFORM_ALLOWANCE_ID="<your-allowance-id>"
+export TF_VAR_auth_password_hash="<your-admin-password>"
+export TF_VAR_encryption_key="$(openssl rand -hex 32)"
+export TF_VAR_session_hash_salt="$(openssl rand -hex 32)"
+
+tofu -chdir=deploy/takoform-edge-v2 init
+tofu -chdir=deploy/takoform-edge-v2 apply
+```
+
+## Validation
+
+```bash
+tofu -chdir=deploy/takoform-edge-v2 init -backend=false
+tofu -chdir=deploy/takoform-edge-v2 validate
+tofu -chdir=deploy/takoform-edge-v2 test
+```

@@ -24,7 +24,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   LEGACY_REPOSITORY_URL,
@@ -49,7 +49,7 @@ export const RELEASE_LOCK_PATH = "release.lock.json";
 export const ROOT_MODULE_PATH = ".";
 
 export const EDGE_PROVIDER_SOURCE = "registry.opentofu.org/takos-inc/edge";
-const EDGE_V1_CONSTRAINT_PATTERN = /^(?:~>\s*1(?:\.\d+)?|=\s*1\.\d+\.\d+)$/u;
+const EDGE_V2_CONSTRAINT_PATTERN = /^(?:~>\s*2(?:\.\d+)?|=\s*2\.\d+\.\d+)$/u;
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/u;
 const RELEASE_TAG_PATTERN = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
@@ -261,7 +261,9 @@ export function readScannedModules(
   ])
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.endsWith(".tf"));
+    .filter(
+      (line) => line.endsWith(".tf") && existsSync(resolve(repoRoot, line)),
+    );
   const byDirectory = new Map<string, string[]>();
   for (const path of tracked) {
     const directory = path.includes("/")
@@ -719,9 +721,9 @@ function evaluateModuleAgainstHost(input: {
         `${input.label}: ${module.path} must declare ${EDGE_PROVIDER_SOURCE} under local name "edge"`,
       );
     }
-    if (!EDGE_V1_CONSTRAINT_PATTERN.test(edgeRequirement.version.trim())) {
+    if (!EDGE_V2_CONSTRAINT_PATTERN.test(edgeRequirement.version.trim())) {
       failures.push(
-        `${input.label}: ${module.path} pins ${EDGE_PROVIDER_SOURCE} to ${edgeRequirement.version || "<missing>"}, expected Edge 1.x constraint`,
+        `${input.label}: ${module.path} pins ${EDGE_PROVIDER_SOURCE} to ${edgeRequirement.version || "<missing>"}, expected Edge 2.x constraint`,
       );
     }
     if (module.resourceTypes.length > 0) {
