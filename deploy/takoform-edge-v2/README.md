@@ -22,19 +22,18 @@ Edge `2.0.0` Hosts fetch `Worker/2.0.0` and `SQLiteMigration/2.0.0` manifests an
   - `worker-manifest.json`: `{ "entrypoint": "yurucommu-worker.js", "files": [{ "path", "url", "sha256", "moduleType": "esm" }] }`
   - `schema-manifest.json`: `{ "files": [{ "path": "migrations/...", "url", "sha256" }, ...] }`
 
-`deploy/takoform-edge-v2/variables.tf` pins the immutable `v2.5.4` Edge `2.0.0` manifests (`https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json` and `schema-manifest.json`).
+`deploy/takoform-edge-v2/variables.tf` pins the checked-in Edge `2.0.0` manifests served directly from `https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/` (`worker-manifest.json` and `schema-manifest.json`).
 
-Build the publishable artifact directory and verify SHA-256 digests:
+Rebuild the checked-in artifact directory and verify SHA-256 digests:
 
 ```bash
 bun scripts/prepare-takoform-edge-v2-artifacts.ts \
-  /tmp/yurucommu-edge-v2-artifacts \
-  https://yurucommu.com/artifacts/edge-v2/v2.5.4/ \
-  --build \
-  --publication-inventory
+  deploy/takoform-edge-v2/artifacts \
+  https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/ \
+  --build
 ```
 
-Upload referenced files (`yurucommu-worker.js` and `migrations/*.sql`) before the descriptor manifests (`worker-manifest.json`, `schema-manifest.json`) to an immutable public HTTPS origin returning HTTP `200` with zero redirects.
+All referenced files (`yurucommu-worker.js` and `migrations/*.sql`) and descriptor manifests (`worker-manifest.json`, `schema-manifest.json`) are committed under `deploy/takoform-edge-v2/artifacts/` so Hosts fetch them over HTTPS with HTTP `200`, zero redirects, and `identity` encoding.
 
 ## Sign-In and Write-Only Secrets
 
