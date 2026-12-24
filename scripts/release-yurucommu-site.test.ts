@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 
 import {
   deployYurucommuSite,
-  mirrorEdgeV1ArtifactsToR2,
+  mirrorEdgeV2ArtifactsToR2,
   parsePagesDeploymentUrl,
-  readLockedEdgeV1Artifacts,
+  readLockedEdgeV2Artifacts,
   YurucommuSiteReleaseFailure,
 } from "./release-yurucommu-site.mjs";
 
@@ -257,7 +257,7 @@ describe("small yurucommu Pages publisher", () => {
     ).toThrow();
   });
 
-  test("stages Edge 1.0.0 artifacts into a clean temp dir and verifies zero-redirect identity readback", () =>
+  test("stages Edge 2.0.0 artifacts into a clean temp dir and verifies zero-redirect identity readback", () =>
     cleanFixture(async ({ repo, index }) => {
       const workerBytes = Buffer.from("export default { fetch() {} };\n");
       const migrationBytes = Buffer.from("CREATE TABLE items (id TEXT);\n");
@@ -267,9 +267,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
               sha256: resultDigest(workerBytes),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -279,9 +279,8 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "migrations/0000_init.sql",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/migrations/0000_init.sql",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/migrations/0000_init.sql",
               sha256: resultDigest(migrationBytes),
-              mediaType: "application/sql",
             },
           ],
         }) + "\n",
@@ -291,32 +290,32 @@ describe("small yurucommu Pages publisher", () => {
 
       await writeFile(
         join(repo, "package.json"),
-        JSON.stringify({ version: "2.5.2" }),
+        JSON.stringify({ version: "2.5.4" }),
       );
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${workerManifestSha}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${schemaManifestSha}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${workerManifestSha}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${schemaManifestSha}"\n}\n`,
       );
 
       let uploadedDir = "";
       const artifactRequests: Array<{ url: string; init?: RequestInit }> = [];
       const served = new Map<string, Buffer>([
         ["/", index],
-        ["/artifacts/edge-v1/v2.5.2/worker-manifest.json", workerManifest],
-        ["/artifacts/edge-v1/v2.5.2/schema-manifest.json", schemaManifest],
-        ["/artifacts/edge-v1/v2.5.2/yurucommu-worker.js", workerBytes],
-        ["/artifacts/edge-v1/v2.5.2/migrations/0000_init.sql", migrationBytes],
+        ["/artifacts/edge-v2/v2.5.4/worker-manifest.json", workerManifest],
+        ["/artifacts/edge-v2/v2.5.4/schema-manifest.json", schemaManifest],
+        ["/artifacts/edge-v2/v2.5.4/yurucommu-worker.js", workerBytes],
+        ["/artifacts/edge-v2/v2.5.4/migrations/0000_init.sql", migrationBytes],
       ]);
 
       const result = await deployYurucommuSite({
         repo,
         environment: "production",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         historicalManifestPins: {
-          "2.5.2": {
+          "2.5.4": {
             workerManifestSha256: workerManifestSha,
             schemaManifestSha256: schemaManifestSha,
           },
@@ -329,7 +328,7 @@ describe("small yurucommu Pages publisher", () => {
         },
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(join(outputDir, "migrations"), { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -360,8 +359,8 @@ describe("small yurucommu Pages publisher", () => {
                 join(
                   siteRoot,
                   "artifacts",
-                  "edge-v1",
-                  "v2.5.2",
+                  "edge-v2",
+                  "v2.5.4",
                   "worker-manifest.json",
                 ),
               ).exists(),
@@ -383,9 +382,9 @@ describe("small yurucommu Pages publisher", () => {
       });
 
       expect(result.status).toBe("PUBLISHED");
-      expect(result.edgeV1Artifacts?.version).toBe("2.5.2");
-      expect(result.edgeV1Artifacts?.immutableReadbacks).toHaveLength(4);
-      expect(result.edgeV1Artifacts?.publicReadbacks).toHaveLength(4);
+      expect(result.edgeV2Artifacts?.version).toBe("2.5.4");
+      expect(result.edgeV2Artifacts?.immutableReadbacks).toHaveLength(4);
+      expect(result.edgeV2Artifacts?.publicReadbacks).toHaveLength(4);
       expect(artifactRequests).toHaveLength(8);
       for (const req of artifactRequests) {
         expect(req.init?.redirect).toBe("manual");
@@ -400,30 +399,30 @@ describe("small yurucommu Pages publisher", () => {
       );
     }));
 
-  test("blocks Edge 1.0.0 staging before upload when digest drifts from variables.tf", () =>
+  test("blocks Edge 2.0.0 staging before upload when digest drifts from variables.tf", () =>
     cleanFixture(async ({ repo }) => {
       await writeFile(
         join(repo, "package.json"),
-        JSON.stringify({ version: "2.5.2" }),
+        JSON.stringify({ version: "2.5.4" }),
       );
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"a".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"b".repeat(64)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"a".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"b".repeat(64)}"\n}\n`,
       );
 
       let uploads = 0;
       const failure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         historicalManifestPins: {},
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(join(outputDir, "worker-manifest.json"), "{}\n");
             await writeFile(join(outputDir, "schema-manifest.json"), "{}\n");
@@ -443,7 +442,7 @@ describe("small yurucommu Pages publisher", () => {
       expect(uploads).toBe(0);
     }));
 
-  test("refuses a newer Edge 1.0.0 release before upload if historical v2.5.2 artifacts would be wiped", () =>
+  test("refuses a newer Edge 2.0.0 release before upload if historical v2.5.4 artifacts would be wiped", () =>
     cleanFixture(async ({ repo }) => {
       const workerManifest = Buffer.from(
         JSON.stringify({ entrypoint: "yurucommu-worker.js", files: [] }) + "\n",
@@ -451,22 +450,22 @@ describe("small yurucommu Pages publisher", () => {
       const schemaManifest = Buffer.from(JSON.stringify({ files: [] }) + "\n");
       await writeFile(
         join(repo, "package.json"),
-        JSON.stringify({ version: "2.5.3" }),
+        JSON.stringify({ version: "2.5.5" }),
       );
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
       );
 
       let uploads = 0;
       const failure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
-        preservedEdgeV1ArtifactsDir: "",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: "",
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
@@ -477,15 +476,15 @@ describe("small yurucommu Pages publisher", () => {
         },
       }).catch((error) => error);
       expect(failureOf(failure).phase).toBe("PRE_UPLOAD_FAILURE");
-      expect(failure.message).toContain("refusing to wipe historical Edge v1");
-      expect(failure.message).toContain("v2.5.2");
+      expect(failure.message).toContain("refusing to wipe historical Edge v2");
+      expect(failure.message).toContain("v2.5.4");
       expect(uploads).toBe(0);
     }));
 
-  test("preserves archived historical Edge 1.0.0 artifact versions alongside a newer release and verifies pinned digests + readbacks", () =>
+  test("preserves archived historical Edge 2.0.0 artifact versions alongside a newer release and verifies pinned digests + readbacks", () =>
     cleanFixture(async ({ repo, index }) => {
       const oldWorker = Buffer.from(
-        "export default { fetch() { return new Response('2.5.2'); } };\n",
+        "export default { fetch() { return new Response('2.5.4'); } };\n",
       );
       const oldWorkerManifest = Buffer.from(
         JSON.stringify({
@@ -493,9 +492,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
               sha256: resultDigest(oldWorker),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -504,23 +503,23 @@ describe("small yurucommu Pages publisher", () => {
         JSON.stringify({ files: [] }) + "\n",
       );
 
-      const archiveRoot = join(repo, ".edge-v1-archive");
-      await mkdir(join(archiveRoot, "v2.5.2"), { recursive: true });
+      const archiveRoot = join(repo, ".edge-v2-archive");
+      await mkdir(join(archiveRoot, "v2.5.4"), { recursive: true });
       await writeFile(
-        join(archiveRoot, "v2.5.2", "yurucommu-worker.js"),
+        join(archiveRoot, "v2.5.4", "yurucommu-worker.js"),
         oldWorker,
       );
       await writeFile(
-        join(archiveRoot, "v2.5.2", "worker-manifest.json"),
+        join(archiveRoot, "v2.5.4", "worker-manifest.json"),
         oldWorkerManifest,
       );
       await writeFile(
-        join(archiveRoot, "v2.5.2", "schema-manifest.json"),
+        join(archiveRoot, "v2.5.4", "schema-manifest.json"),
         oldSchemaManifest,
       );
 
       const newWorker = Buffer.from(
-        "export default { fetch() { return new Response('2.5.3'); } };\n",
+        "export default { fetch() { return new Response('2.5.5'); } };\n",
       );
       const newWorkerManifest = Buffer.from(
         JSON.stringify({
@@ -528,9 +527,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.3/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/yurucommu-worker.js",
               sha256: resultDigest(newWorker),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -540,24 +539,24 @@ describe("small yurucommu Pages publisher", () => {
       );
       await writeFile(
         join(repo, "package.json"),
-        JSON.stringify({ version: "2.5.3" }),
+        JSON.stringify({ version: "2.5.5" }),
       );
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
       );
 
-      // Default historicalManifestPins carries real v2.5.2 SHA-256 digests, so
+      // Default historicalManifestPins carries real v2.5.4 SHA-256 digests, so
       // a synthetic archive with mismatched digests must fail BEFORE upload.
       let blockedUploads = 0;
       const tamperFailure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
-        preservedEdgeV1ArtifactsDir: archiveRoot,
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: archiveRoot,
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
@@ -575,21 +574,21 @@ describe("small yurucommu Pages publisher", () => {
 
       const served = new Map<string, Buffer>([
         ["/", index],
-        ["/artifacts/edge-v1/v2.5.3/worker-manifest.json", newWorkerManifest],
-        ["/artifacts/edge-v1/v2.5.3/schema-manifest.json", newSchemaManifest],
-        ["/artifacts/edge-v1/v2.5.3/yurucommu-worker.js", newWorker],
-        ["/artifacts/edge-v1/v2.5.2/worker-manifest.json", oldWorkerManifest],
-        ["/artifacts/edge-v1/v2.5.2/schema-manifest.json", oldSchemaManifest],
-        ["/artifacts/edge-v1/v2.5.2/yurucommu-worker.js", oldWorker],
+        ["/artifacts/edge-v2/v2.5.5/worker-manifest.json", newWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.5/schema-manifest.json", newSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.5/yurucommu-worker.js", newWorker],
+        ["/artifacts/edge-v2/v2.5.4/worker-manifest.json", oldWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.4/schema-manifest.json", oldSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.4/yurucommu-worker.js", oldWorker],
       ]);
 
       const result = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
-        preservedEdgeV1ArtifactsDir: archiveRoot,
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: archiveRoot,
         historicalManifestPins: {
-          "2.5.2": {
+          "2.5.4": {
             workerManifestSha256: resultDigest(oldWorkerManifest),
             schemaManifestSha256: resultDigest(oldSchemaManifest),
           },
@@ -597,7 +596,7 @@ describe("small yurucommu Pages publisher", () => {
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -615,8 +614,8 @@ describe("small yurucommu Pages publisher", () => {
                 join(
                   siteRoot,
                   "artifacts",
-                  "edge-v1",
-                  "v2.5.2",
+                  "edge-v2",
+                  "v2.5.4",
                   "worker-manifest.json",
                 ),
               ).exists(),
@@ -626,8 +625,8 @@ describe("small yurucommu Pages publisher", () => {
                 join(
                   siteRoot,
                   "artifacts",
-                  "edge-v1",
-                  "v2.5.3",
+                  "edge-v2",
+                  "v2.5.5",
                   "worker-manifest.json",
                 ),
               ).exists(),
@@ -644,84 +643,84 @@ describe("small yurucommu Pages publisher", () => {
         },
       });
       expect(result.status).toBe("PUBLISHED");
-      expect(result.edgeV1Artifacts?.version).toBe("2.5.3");
-      expect(result.edgeV1Artifacts?.preservedTags).toEqual(["v2.5.2"]);
+      expect(result.edgeV2Artifacts?.version).toBe("2.5.5");
+      expect(result.edgeV2Artifacts?.preservedTags).toEqual(["v2.5.4"]);
       expect(
-        result.edgeV1Artifacts?.immutableReadbacks?.map((r) => r.path),
+        result.edgeV2Artifacts?.immutableReadbacks?.map((r) => r.path),
       ).toEqual([
-        "/artifacts/edge-v1/v2.5.3/worker-manifest.json",
-        "/artifacts/edge-v1/v2.5.3/schema-manifest.json",
-        "/artifacts/edge-v1/v2.5.3/yurucommu-worker.js",
-        "/artifacts/edge-v1/v2.5.2/worker-manifest.json",
-        "/artifacts/edge-v1/v2.5.2/schema-manifest.json",
-        "/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+        "/artifacts/edge-v2/v2.5.5/worker-manifest.json",
+        "/artifacts/edge-v2/v2.5.5/schema-manifest.json",
+        "/artifacts/edge-v2/v2.5.5/yurucommu-worker.js",
+        "/artifacts/edge-v2/v2.5.4/worker-manifest.json",
+        "/artifacts/edge-v2/v2.5.4/schema-manifest.json",
+        "/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
       ]);
     }));
 
-  test("enforces release.lock.json append-only immutability (refuses overwrites, dropped v2.5.2/v2.5.3 on v2.5.4, or baseline deletion)", () =>
+  test("enforces release.lock.json append-only immutability (refuses overwrites, dropped v2.5.4/v2.5.5 on v2.5.6, or baseline deletion)", () =>
     cleanFixture(async ({ repo }) => {
-      const sha252w =
-        "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee";
-      const sha252s =
-        "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd";
-      const sha253w = "3".repeat(64);
-      const sha253s = "4".repeat(64);
+      const sha254w =
+        "ae3fc5b736a8349b1713c4d787c1efdb0ff1c051128cc535b0db07f85803316f";
+      const sha254s =
+        "0b5f38b8674b44b042c68258c4a95a922a555e4bd5ee7b5e952b1b0f4bbe8a9c";
+      const sha255w = "3".repeat(64);
+      const sha255s = "4".repeat(64);
 
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
 
-      // 1. Deleting locked v2.5.2 from release.lock.json must fail closed.
+      // 1. Deleting locked v2.5.4 from release.lock.json must fail closed.
       await writeFile(
         join(repo, "release.lock.json"),
-        JSON.stringify({ releases: {}, edgeV1Artifacts: {} }),
+        JSON.stringify({ releases: {}, edgeV2Artifacts: {} }),
       );
-      expect(() => readLockedEdgeV1Artifacts(repo)).toThrow(
-        "dropped locked historical version v2.5.2",
+      expect(() => readLockedEdgeV2Artifacts(repo)).toThrow(
+        "dropped locked historical version v2.5.4",
       );
 
-      // 2. Lock BOTH v2.5.2 and v2.5.3 in release.lock.json.
+      // 2. Lock BOTH v2.5.4 and v2.5.5 in release.lock.json.
       await writeFile(
         join(repo, "release.lock.json"),
         JSON.stringify({
           releases: {},
-          edgeV1Artifacts: {
-            "v2.5.2": {
-              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+          edgeV2Artifacts: {
+            "v2.5.4": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/",
               workerManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
-                sha256: sha252w,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json",
+                sha256: sha254w,
               },
               schemaManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
-                sha256: sha252s,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json",
+                sha256: sha254s,
               },
             },
-            "v2.5.3": {
-              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.3/",
+            "v2.5.5": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/",
               workerManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.3/worker-manifest.json",
-                sha256: sha253w,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json",
+                sha256: sha255w,
               },
               schemaManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.3/schema-manifest.json",
-                sha256: sha253s,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json",
+                sha256: sha255s,
               },
             },
           },
         }),
       );
 
-      // 3. Mutating locked v2.5.2 digests in variables.tf is refused BEFORE staging or upload.
+      // 3. Mutating locked v2.5.4 digests in variables.tf is refused BEFORE staging or upload.
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"f".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${sha252s}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"f".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${sha254s}"\n}\n`,
       );
       let uploads = 0;
       const overwriteErr = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
@@ -733,20 +732,20 @@ describe("small yurucommu Pages publisher", () => {
       }).catch((error) => error);
       expect(failureOf(overwriteErr).phase).toBe("PRE_UPLOAD_FAILURE");
       expect(overwriteErr.message).toContain(
-        "refusing to overwrite locked immutable Edge v1 artifact v2.5.2",
+        "refusing to overwrite locked immutable Edge v2 artifact v2.5.4",
       );
       expect(uploads).toBe(0);
 
-      // 4. Deploying v2.5.4 without preserving BOTH v2.5.2 and v2.5.3 is refused before upload.
+      // 4. Deploying v2.5.6 without preserving BOTH v2.5.4 and v2.5.5 is refused before upload.
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"5".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"6".repeat(64)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"5".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"6".repeat(64)}"\n}\n`,
       );
       const dropErr = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
-        preservedEdgeV1ArtifactsDir: "",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: "",
         hydrateHistoricalFromOrigin: false,
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
@@ -758,15 +757,15 @@ describe("small yurucommu Pages publisher", () => {
         },
       }).catch((error) => error);
       expect(failureOf(dropErr).phase).toBe("PRE_UPLOAD_FAILURE");
-      expect(dropErr.message).toContain("v2.5.2");
-      expect(dropErr.message).toContain("v2.5.3");
+      expect(dropErr.message).toContain("v2.5.4");
+      expect(dropErr.message).toContain("v2.5.5");
       expect(uploads).toBe(0);
     }));
 
   test("hydrates locked historical versions from origin with digest pinning and refuses tampered origin bytes", () =>
     cleanFixture(async ({ repo, index }) => {
       const oldWorker = Buffer.from(
-        "export default { fetch() { return new Response('2.5.2'); } };\n",
+        "export default { fetch() { return new Response('2.5.4'); } };\n",
       );
       const oldMigration = Buffer.from("CREATE TABLE legacy (id TEXT);\n");
       const oldWorkerManifest = Buffer.from(
@@ -775,9 +774,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
               sha256: resultDigest(oldWorker),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -787,16 +786,15 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "migrations/0001_init.sql",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/migrations/0001_init.sql",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/migrations/0001_init.sql",
               sha256: resultDigest(oldMigration),
-              mediaType: "application/sql",
             },
           ],
         }) + "\n",
       );
 
       const newWorker = Buffer.from(
-        "export default { fetch() { return new Response('2.5.4'); } };\n",
+        "export default { fetch() { return new Response('2.5.5'); } };\n",
       );
       const newWorkerManifest = Buffer.from(
         JSON.stringify({
@@ -804,9 +802,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.4/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/yurucommu-worker.js",
               sha256: resultDigest(newWorker),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -815,16 +813,16 @@ describe("small yurucommu Pages publisher", () => {
         JSON.stringify({ files: [] }) + "\n",
       );
 
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
       );
 
       const pins = {
-        "2.5.2": {
+        "2.5.4": {
           workerManifestSha256: resultDigest(oldWorkerManifest),
           schemaManifestSha256: resultDigest(oldSchemaManifest),
         },
@@ -835,7 +833,7 @@ describe("small yurucommu Pages publisher", () => {
       const tamperErr = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         hydrateHistoricalFromOrigin: true,
         historicalManifestPins: pins,
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
@@ -852,27 +850,27 @@ describe("small yurucommu Pages publisher", () => {
       expect(tamperErr.message).toContain("does not match locked digest");
       expect(uploads).toBe(0);
 
-      // Authentic origin bytes hydrate v2.5.2 cleanly alongside v2.5.4 and pass readback.
+      // Authentic origin bytes hydrate v2.5.4 cleanly alongside v2.5.5 and pass readback.
       const served = new Map<string, Buffer>([
         ["/", index],
-        ["/artifacts/edge-v1/v2.5.2/worker-manifest.json", oldWorkerManifest],
-        ["/artifacts/edge-v1/v2.5.2/schema-manifest.json", oldSchemaManifest],
-        ["/artifacts/edge-v1/v2.5.2/yurucommu-worker.js", oldWorker],
-        ["/artifacts/edge-v1/v2.5.2/migrations/0001_init.sql", oldMigration],
-        ["/artifacts/edge-v1/v2.5.4/worker-manifest.json", newWorkerManifest],
-        ["/artifacts/edge-v1/v2.5.4/schema-manifest.json", newSchemaManifest],
-        ["/artifacts/edge-v1/v2.5.4/yurucommu-worker.js", newWorker],
+        ["/artifacts/edge-v2/v2.5.4/worker-manifest.json", oldWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.4/schema-manifest.json", oldSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.4/yurucommu-worker.js", oldWorker],
+        ["/artifacts/edge-v2/v2.5.4/migrations/0001_init.sql", oldMigration],
+        ["/artifacts/edge-v2/v2.5.5/worker-manifest.json", newWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.5/schema-manifest.json", newSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.5/yurucommu-worker.js", newWorker],
       ]);
       const result = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         hydrateHistoricalFromOrigin: true,
         historicalManifestPins: pins,
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -890,8 +888,8 @@ describe("small yurucommu Pages publisher", () => {
                 join(
                   siteRoot,
                   "artifacts",
-                  "edge-v1",
-                  "v2.5.2",
+                  "edge-v2",
+                  "v2.5.4",
                   "migrations",
                   "0001_init.sql",
                 ),
@@ -909,13 +907,13 @@ describe("small yurucommu Pages publisher", () => {
         },
       });
       expect(result.status).toBe("PUBLISHED");
-      expect(result.edgeV1Artifacts?.preservedTags).toEqual(["v2.5.2"]);
+      expect(result.edgeV2Artifacts?.preservedTags).toEqual(["v2.5.4"]);
     }));
 
   test("mirrors staged artifacts to an append-only R2 bucket (payloads before manifests, idempotent skip, refuses overwrite)", () =>
     cleanFixture(async ({ repo }) => {
       const stagingRoot = join(repo, ".stage-r2-test");
-      const tagDir = join(stagingRoot, "artifacts", "edge-v1", "v2.5.2");
+      const tagDir = join(stagingRoot, "artifacts", "edge-v2", "v2.5.4");
       const workerBytes = Buffer.from("export default { fetch() {} };\n");
       const sqlBytes = Buffer.from("CREATE TABLE t (id TEXT);\n");
       const workerManifest = Buffer.from(
@@ -924,9 +922,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
               sha256: resultDigest(workerBytes),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -936,9 +934,8 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "migrations/0001_init.sql",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/migrations/0001_init.sql",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/migrations/0001_init.sql",
               sha256: resultDigest(sqlBytes),
-              mediaType: "application/sql",
             },
           ],
         }) + "\n",
@@ -981,51 +978,51 @@ describe("small yurucommu Pages publisher", () => {
       };
 
       // First run uploads payloads before manifests.
-      const first = await mirrorEdgeV1ArtifactsToR2({
+      const first = await mirrorEdgeV2ArtifactsToR2({
         repo,
         stagingRoot,
-        tags: ["v2.5.2"],
+        tags: ["v2.5.4"],
         bucket: "yurucommu-artifacts",
         command: fakeCommand,
       });
       expect(first).toEqual({
         bucket: "yurucommu-artifacts",
-        tags: ["v2.5.2"],
+        tags: ["v2.5.4"],
         uploaded: 4,
         skippedIdentical: 0,
       });
       expect(putOrder).toEqual([
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/migrations/0001_init.sql",
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/worker-manifest.json",
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/migrations/0001_init.sql",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/worker-manifest.json",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/schema-manifest.json",
       ]);
 
       // Second run skips identical immutable objects without re-uploading.
-      const second = await mirrorEdgeV1ArtifactsToR2({
+      const second = await mirrorEdgeV2ArtifactsToR2({
         repo,
         stagingRoot,
-        tags: ["v2.5.2"],
+        tags: ["v2.5.4"],
         bucket: "yurucommu-artifacts",
         command: fakeCommand,
       });
       expect(second).toEqual({
         bucket: "yurucommu-artifacts",
-        tags: ["v2.5.2"],
+        tags: ["v2.5.4"],
         uploaded: 0,
         skippedIdentical: 4,
       });
 
       // Conflicting remote bytes under an existing immutable key MUST refuse overwrite.
       r2Store.set(
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
         Buffer.from("different bytes\n"),
       );
       await expect(
-        mirrorEdgeV1ArtifactsToR2({
+        mirrorEdgeV2ArtifactsToR2({
           repo,
           stagingRoot,
-          tags: ["v2.5.2"],
+          tags: ["v2.5.4"],
           bucket: "yurucommu-artifacts",
           command: fakeCommand,
         }),
@@ -1035,16 +1032,16 @@ describe("small yurucommu Pages publisher", () => {
       // refuse BEFORE ANY put is executed (zero partial writes).
       r2Store.clear();
       r2Store.set(
-        "yurucommu-artifacts/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+        "yurucommu-artifacts/artifacts/edge-v2/v2.5.4/schema-manifest.json",
         Buffer.from("conflicting schema\n"),
       );
       let putsOnConflict = 0;
       let firstWriteFired = false;
       await expect(
-        mirrorEdgeV1ArtifactsToR2({
+        mirrorEdgeV2ArtifactsToR2({
           repo,
           stagingRoot,
-          tags: ["v2.5.2"],
+          tags: ["v2.5.4"],
           bucket: "yurucommu-artifacts",
           onFirstWrite: () => {
             firstWriteFired = true;
@@ -1059,52 +1056,52 @@ describe("small yurucommu Pages publisher", () => {
       expect(firstWriteFired).toBe(false);
     }));
 
-  test("fails closed when release.lock.json omits edgeV1Artifacts, blocks unlocked production tags, marks mid-R2 failures indeterminate, and rejects unsafe manifest paths", () =>
+  test("fails closed when release.lock.json omits edgeV2Artifacts, blocks unlocked production tags, marks mid-R2 failures indeterminate, and rejects unsafe manifest paths", () =>
     cleanFixture(async ({ repo }) => {
-      // 1. release.lock.json without edgeV1Artifacts fails closed.
+      // 1. release.lock.json without edgeV2Artifacts fails closed.
       await writeFile(
         join(repo, "release.lock.json"),
         JSON.stringify({ releases: {} }),
       );
-      expect(() => readLockedEdgeV1Artifacts(repo)).toThrow(
-        "missing edgeV1Artifacts append-only ledger",
+      expect(() => readLockedEdgeV2Artifacts(repo)).toThrow(
+        "missing edgeV2Artifacts append-only ledger",
       );
 
       // 2. Deploying an unlocked artifact tag to production fails BEFORE upload.
-      const sha252w =
-        "160dbd745eec6ca06de1545d08bb0c061133dd06196b6dc34fb5ba89b83cf0ee";
-      const sha252s =
-        "dc8138d4190d3fe28778d26164fa7f3c763c02ea082958cb45493b5dfad4edcd";
+      const sha254w =
+        "ae3fc5b736a8349b1713c4d787c1efdb0ff1c051128cc535b0db07f85803316f";
+      const sha254s =
+        "0b5f38b8674b44b042c68258c4a95a922a555e4bd5ee7b5e952b1b0f4bbe8a9c";
       await writeFile(
         join(repo, "release.lock.json"),
         JSON.stringify({
           releases: {},
-          edgeV1Artifacts: {
-            "v2.5.2": {
-              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+          edgeV2Artifacts: {
+            "v2.5.4": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/",
               workerManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
-                sha256: sha252w,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json",
+                sha256: sha254w,
               },
               schemaManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
-                sha256: sha252s,
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json",
+                sha256: sha254s,
               },
             },
           },
         }),
       );
-      await mkdir(join(repo, "deploy", "takoform-edge-v1"), {
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
       );
       const unlockedProd = await deployYurucommuSite({
         repo,
         environment: "production",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         git: async (args) => {
           if (args[0] === "status") return "";
           if (args[0] === "branch") return "main";
@@ -1115,7 +1112,7 @@ describe("small yurucommu Pages publisher", () => {
       }).catch((error) => error);
       expect(failureOf(unlockedProd).phase).toBe("PRE_UPLOAD_FAILURE");
       expect(unlockedProd.message).toContain(
-        "refusing to deploy unlocked Edge v1 artifact v2.5.4 to production",
+        "refusing to deploy unlocked Edge v2 artifact v2.5.5 to production",
       );
 
       // 3. Mid-R2 write failure classifies as POST_UPLOAD_INDETERMINATE with r2Mirror evidence.
@@ -1126,9 +1123,9 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
               sha256: resultDigest(workerBytes),
-              mediaType: "application/javascript+module",
+              moduleType: "esm",
             },
           ],
         }) + "\n",
@@ -1138,15 +1135,15 @@ describe("small yurucommu Pages publisher", () => {
         join(repo, "release.lock.json"),
         JSON.stringify({
           releases: {},
-          edgeV1Artifacts: {
-            "v2.5.2": {
-              baseUrl: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/",
+          edgeV2Artifacts: {
+            "v2.5.4": {
+              baseUrl: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/",
               workerManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json",
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json",
                 sha256: resultDigest(workerManifest),
               },
               schemaManifest: {
-                url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json",
+                url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json",
                 sha256: resultDigest(schemaManifest),
               },
             },
@@ -1154,16 +1151,16 @@ describe("small yurucommu Pages publisher", () => {
         }),
       );
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.2/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(workerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
       );
       const midR2Failure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         r2MirrorBucket: "yurucommu-artifacts",
         historicalManifestPins: {
-          "2.5.2": {
+          "2.5.4": {
             workerManifestSha256: resultDigest(workerManifest),
             schemaManifestSha256: resultDigest(schemaManifest),
           },
@@ -1171,7 +1168,7 @@ describe("small yurucommu Pages publisher", () => {
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -1195,7 +1192,7 @@ describe("small yurucommu Pages publisher", () => {
       expect(failureOf(midR2Failure).phase).toBe("POST_UPLOAD_INDETERMINATE");
       expect(
         (
-          midR2Failure.evidence?.edgeV1Artifacts as {
+          midR2Failure.evidence?.edgeV2Artifacts as {
             r2Mirror?: {
               bucket: string;
               tags?: string[];
@@ -1205,7 +1202,7 @@ describe("small yurucommu Pages publisher", () => {
         )?.r2Mirror,
       ).toEqual({
         bucket: "yurucommu-artifacts",
-        tags: ["v2.5.2"],
+        tags: ["v2.5.4"],
         indeterminate: true,
       });
 
@@ -1217,25 +1214,25 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "sub\\..\\escape.js",
-              url: "https://yurucommu.com/artifacts/edge-v1/v2.5.2/sub\\..\\escape.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/sub\\..\\escape.js",
               sha256: resultDigest(workerBytes),
             },
           ],
         }) + "\n",
       );
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(unsafeManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(unsafeManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
       );
       const unsafePathFailure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         historicalManifestPins: {},
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -1262,25 +1259,25 @@ describe("small yurucommu Pages publisher", () => {
           files: [
             {
               path: "yurucommu-worker.js",
-              url: "https://evil.example/artifacts/edge-v1/v2.5.4/yurucommu-worker.js",
+              url: "https://evil.example/artifacts/edge-v2/v2.5.5/yurucommu-worker.js",
               sha256: resultDigest(workerBytes),
             },
           ],
         }) + "\n",
       );
       await writeFile(
-        join(repo, "deploy", "takoform-edge-v1", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(offOriginManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v1/v2.5.4/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(offOriginManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(schemaManifest)}"\n}\n`,
       );
       const offOriginFailure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         historicalManifestPins: {},
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),
@@ -1305,7 +1302,7 @@ describe("small yurucommu Pages publisher", () => {
       const oversizedFailure = await deployYurucommuSite({
         repo,
         environment: "integration",
-        includeEdgeV1Artifacts: true,
+        includeEdgeV2Artifacts: true,
         hydrateHistoricalFromOrigin: true,
         historicalManifestPins: {
           "2.5.1": {
@@ -1323,7 +1320,7 @@ describe("small yurucommu Pages publisher", () => {
         git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
         provider: {
           check: async () => {},
-          stageEdgeV1Artifacts: async ({ outputDir }) => {
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
             await mkdir(outputDir, { recursive: true });
             await writeFile(
               join(outputDir, "worker-manifest.json"),

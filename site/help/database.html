@@ -297,16 +297,15 @@
         <h3>Takosumiなどの管理ホスト</h3>
         <p>
           管理経路の正とする情報は
-          <code>deploy/takoform-edge-v1</code>
+          <code>deploy/takoform-edge-v2</code>
           です。ここにはSQLデータベース、オブジェクトストレージ、KV、2本のキューなど、Yurucommuが必要とするものが書かれています。実際にどのサービスで実現するかはホストが決めるため、Cloudflare
           D1を前提にはしていません。
         </p>
         <p>
-          <code>deploy/takoform-edge-v1</code>
+          <code>deploy/takoform-edge-v2</code>
           は、ロック済みcoreから生成した不変のSQLマイグレーションJSONマニフェスト（<code>schema-manifest.json</code>）を
-          <code>edge_sqlite_migration_set</code> と
-          <code>edge_sqlite_migration_application</code>
-          で参照し、ホストがデータベースへスキーマを適用します。完了するまで新しいWorkerバージョンへ切り替えません。似た名前のデータベースだけを根拠にSQLを実行しません。
+          <code>edge_sqlite_migration</code>
+          で参照し、ホストがデータベースへスキーマを適用します。完了するまで新しいWorkerへ切り替えません。似た名前のデータベースだけを根拠にSQLを実行しません。
         </p>
 
         <h3>Cloudflareへ直接セルフホストする場合</h3>

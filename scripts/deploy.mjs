@@ -252,8 +252,8 @@ const CONTRACT = {
         S.source,
         "release.lock.json",
         "scripts/release-yurucommu-site.mjs",
-        "scripts/prepare-takoform-edge-v1-artifacts.ts",
-        "deploy/takoform-edge-v1/variables.tf",
+        "scripts/prepare-takoform-edge-v2-artifacts.ts",
+        "deploy/takoform-edge-v2/variables.tf",
       ],
       requiresScripts: ["check:site"],
       requiresTools: ["git", "bun", "wrangler"],
@@ -261,8 +261,8 @@ const CONTRACT = {
       productionBranch: S.productionBranch,
       triggers: [],
       obligations: {
-        provenance: `integration accepts the exact worktree (including dirty, non-main work) and production requires a clean main equal to freshly fetched origin/${S.productionBranch}; both run bun run check:site once, stage site/ plus freshly built Edge 1.0.0 artifacts into a temporary directory without committing generated Worker bytes, assert exact SHA-256 agreement with deploy/takoform-edge-v1/variables.tf and append-only preservation of every prior version locked in release.lock.json (refusing overwrites or dropped versions before upload, with optional append-only R2 mirroring via YURUCOMMU_EDGE_V1_R2_BUCKET), and record the source commit when available plus the site/index.html and Edge 1.0.0 manifest digests`,
-        "post-conditions": `performs one Wrangler Pages upload to ${S.project}, then GETs the immutable deployment URL (and ${S.publicOrigin} on production) verifying the uploaded home-page bytes and anonymous zero-redirect identity-encoding HTTP 200 readbacks of the staged Edge 1.0.0 manifests and Worker bundle`,
+        provenance: `integration accepts the exact worktree (including dirty, non-main work) and production requires a clean main equal to freshly fetched origin/${S.productionBranch}; both run bun run check:site once, stage site/ plus freshly built Edge 2.0.0 artifacts into a temporary directory without committing generated Worker bytes, assert exact SHA-256 agreement with deploy/takoform-edge-v2/variables.tf and append-only preservation of every prior version locked in release.lock.json (refusing overwrites or dropped versions before upload, with optional append-only R2 mirroring via YURUCOMMU_EDGE_V2_R2_BUCKET), and record the source commit when available plus the site/index.html and Edge 2.0.0 manifest digests`,
+        "post-conditions": `performs one Wrangler Pages upload to ${S.project}, then GETs the immutable deployment URL (and ${S.publicOrigin} on production) verifying the uploaded home-page bytes and anonymous zero-redirect identity-encoding HTTP 200 readbacks of the staged Edge 2.0.0 manifests and Worker bundle`,
         reversal: `use the Pages provider deployment history to roll back the published deployment, or publish a corrected higher commit through this surface`,
         "failure-handling":
           "reports PRE_UPLOAD_FAILURE before Wrangler is invoked or POST_UPLOAD_INDETERMINATE after upload begins; it never retries or rolls back automatically",
@@ -1115,7 +1115,7 @@ if (requestedSurface === S.surface) {
   const { deployYurucommuSite, reportYurucommuSiteReleaseFailure } =
     await import("./release-yurucommu-site.mjs");
   try {
-    await deployYurucommuSite({ environment, includeEdgeV1Artifacts: true });
+    await deployYurucommuSite({ environment, includeEdgeV2Artifacts: true });
   } catch (error) {
     reportYurucommuSiteReleaseFailure(error);
     process.exit(1);

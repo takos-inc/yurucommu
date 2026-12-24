@@ -413,10 +413,10 @@ describe("publisher source follow-up", () => {
 
   test("accepts unpinned 2-key (git, path) site install links without spurious mismatch", () => {
     const unpinnedHref =
-      "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v1";
+      "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&path=deploy%2Ftakoform-edge-v2";
     const input: ReleaseFollowupSource = {
       ...source(),
-      modulePath: "deploy/takoform-edge-v1",
+      modulePath: "deploy/takoform-edge-v2",
       site: `<a href="${unpinnedHref}">one</a><a href="${unpinnedHref}">two</a>\n`,
       siteSource: `<a href="${unpinnedHref}">one</a><a href="${unpinnedHref}">two</a>\n`,
     };
@@ -444,7 +444,7 @@ describe("publisher source follow-up", () => {
     for (const badHref of [
       `${unpinnedHref}&ref=`,
       `${unpinnedHref}&ref=main`,
-      unpinnedHref.replace("deploy%2Ftakoform-edge-v1", "deploy%2Ftakoform"),
+      unpinnedHref.replace("deploy%2Ftakoform-edge-v2", "deploy%2Ftakoform"),
     ]) {
       const bad = report(published, {
         ...input,

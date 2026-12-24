@@ -37,7 +37,7 @@
             <tbody>
               <tr>
                 <td>Takosumiなどのホストで運用する</td>
-                <td><code>deploy/takoform-edge-v1</code></td>
+                <td><code>deploy/takoform-edge-v2</code></td>
                 <td>選んだホスト</td>
               </tr>
               <tr>
@@ -76,20 +76,19 @@
             </thead>
             <tbody>
               <tr>
-                <td>現行公開版（Takoform v1 / Edge 1.0）</td>
+                <td>現行公開版（Takoform v1 / Edge 2.0）</td>
                 <td>
                   <code>v2.5.4</code
-                  >（<code>deploy/takoform-edge-v1</code>・<code
+                  >（<code>deploy/takoform-edge-v2</code>・<code
                     >takos-inc/edge</code
                   >
-                  <code>1.0.1</code> / Edge Forms <code>1.0.0</code>）
+                  <code>~&gt; 2.0</code> / Edge Forms <code>2.0.0</code>）
                 </td>
                 <td>
                   <a href="https://app.takosumi.com/">Takosumi</a> や
                   <a href="https://takoserver.com/">Takoserver</a> などの
                   Takoform v1
-                  互換ホスト。トップページのインストール画面から開けます（不変の
-                  Edge v1 アーティファクトは <code>v2.5.2</code> を再利用）。
+                  互換ホスト。トップページのインストール画面から開けます。
                 </td>
               </tr>
               <tr>
@@ -112,7 +111,7 @@
           配布済みリリースは<a
             href="https://github.com/takos-inc/yurucommu/releases"
             >GitHub Releases</a
-          >、Edge Forms <code>1.0.0</code> 向けプロバイダーは<a
+          >、Edge Forms <code>2.0.0</code> 向けプロバイダーは<a
             href="https://github.com/takos-inc/terraform-provider-edge"
             ><code>takos-inc/edge</code></a
           >、管理サーバーの使い方は<a href="https://takosumi.com/docs/"
@@ -122,7 +121,7 @@
 
         <h2>Takosumiなどの管理ホストに入れる</h2>
         <p>
-          <code>deploy/takoform-edge-v1</code>
+          <code>deploy/takoform-edge-v2</code>
           には、Yurucommuが必要とするWebサービス、SQLデータベース、ファイル保存先、キーバリューストア、キュー、定期実行の定義があります。Cloudflare固有のIDや認証情報は含みません。
         </p>
         <p>
@@ -132,7 +131,7 @@
           Takosumiを使う場合は、<a href="/#start"
             >トップページの「Takosumi で入れる」</a
           >から始めると、確認済みの版と
-          <code>deploy/takoform-edge-v1</code>
+          <code>deploy/takoform-edge-v2</code>
           が指定された状態でインストール画面が開きます。ほかのホストや手動で指定する場合は、次の内容を入力します。
         </p>
 
@@ -141,7 +140,7 @@
           tabindex="0"
         ><code>Git URL: https://github.com/takos-inc/yurucommu.git
 ref: 安定版のタグ（例: v2.5.4）、または確認済みのコミット
-path: deploy/takoform-edge-v1</code></pre>
+path: deploy/takoform-edge-v2</code></pre>
         <p>
           最新の安定版は<a
             href="https://github.com/takos-inc/yurucommu/releases/latest"
@@ -162,8 +161,8 @@ path: deploy/takoform-edge-v1</code></pre>
         <p>
           Takoserverのmanaged
           resourceを使う場合も、Takosumiの追加画面からGitの取得元を指定してください。ホスト向けの詳しい契約とCLI手順は<a
-            href="https://github.com/takos-inc/yurucommu/tree/main/deploy/takoform-edge-v1"
-            >deploy/takoform-edge-v1のREADME</a
+            href="https://github.com/takos-inc/yurucommu/tree/main/deploy/takoform-edge-v2"
+            >deploy/takoform-edge-v2のREADME</a
           >にあります。
         </p>
 

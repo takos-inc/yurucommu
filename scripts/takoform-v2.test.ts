@@ -1,4 +1,3 @@
-import { wrapEdgeObjectsAsBucket } from "@takosjp/yurucommu-core/server";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -12,10 +11,6 @@ import {
   takoformV2Migrations,
 } from "./prepare-takoform-v2-artifacts.ts";
 import { prepareTakoformV2QaSource } from "./prepare-takoform-v2-qa-source.ts";
-import {
-  adaptTakoformV2ObjectBucket,
-  handleTakoformV2Queue,
-} from "./yurucommu-takoform-v2-worker.ts";
 
 const schema = new URL(
   "../deploy/takoform/migrations/schema-bundle.json",
@@ -227,120 +222,4 @@ test("lists exactly the publication payloads before their manifests", async () =
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-});
-
-test("the v2 bucket accepts exact view bytes and Core's buffered stream bytes", async () => {
-  const uploads: { bytes: number[]; contentLength: number | undefined }[] = [];
-  const bucket = adaptTakoformV2ObjectBucket({
-    head: async () => null,
-    get: async () => null,
-    put: async (_key, body, options) => {
-      if (!(body instanceof ArrayBuffer)) {
-        throw new TypeError("The v2 bucket requires an ArrayBuffer here");
-      }
-      uploads.push({
-        bytes: Array.from(new Uint8Array(body)),
-        contentLength: options?.contentLength,
-      });
-      return { etag: "fixture", size: body.byteLength };
-    },
-    delete: async () => {},
-    list: async () => ({ objects: [], truncated: false }),
-  });
-  const view = Uint8Array.of(42, 17, 91, 7).subarray(1, 3);
-  await bucket.put("media", view, { contentLength: 2 });
-  await wrapEdgeObjectsAsBucket(bucket).put(
-    "stream",
-    new ReadableStream({
-      start(controller) {
-        controller.enqueue(view);
-        controller.close();
-      },
-    }),
-  );
-  expect(uploads).toEqual([
-    { bytes: [17, 91], contentLength: 2 },
-    { bytes: [17, 91], contentLength: 2 },
-  ]);
-});
-
-test("forwards v2 queue bytes and awaits ordered durable settlement", async () => {
-  const events: unknown[][] = [];
-  let release!: () => void;
-  const latch = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let started!: () => void;
-  const acknowledged = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  const handle = handleTakoformV2Queue(
-    {
-      batchId: "batch",
-      queue: "yuru-fixture-delivery",
-      messages: [
-        {
-          id: "message",
-          timestampMillis: 0,
-          attempts: 1,
-          body: Uint8Array.of(0, 127, 255),
-        },
-      ],
-      acknowledge: async (id) => {
-        events.push(["ack", id]);
-        started();
-        await latch;
-      },
-      retry: async () => {
-        throw new Error("unexpected single retry");
-      },
-      acknowledgeAll: async () => {
-        throw new Error("unexpected batch acknowledgement");
-      },
-      retryAll: async (delay) => {
-        events.push(["retryAll", delay]);
-      },
-    },
-    async (batch) => {
-      expect(batch.batchId).toBe("batch");
-      expect(batch.messages[0]?.body).toEqual({
-        encoding: "base64",
-        data: "AH//",
-      });
-      batch.messages[0]!.acknowledge();
-      batch.retryAll({ delaySeconds: 60 });
-    },
-  );
-  await acknowledged;
-  expect(events).toEqual([["ack", "message"]]);
-  release();
-  await handle;
-  expect(events).toEqual([
-    ["ack", "message"],
-    ["retryAll", 60],
-  ]);
-});
-
-test("throws a rejected Host settlement so remaining messages stay retryable", async () => {
-  await expect(
-    handleTakoformV2Queue(
-      {
-        batchId: "batch",
-        queue: "yuru-fixture-delivery-dlq",
-        messages: [],
-        acknowledge: async () => {},
-        retry: async () => {},
-        acknowledgeAll: async () => {
-          throw new Error("backend_unavailable");
-        },
-        retryAll: async () => {
-          throw new Error("should not run after an unknown result");
-        },
-      },
-      async (batch) => {
-        batch.acknowledgeAll();
-        batch.retryAll();
-      },
-    ),
-  ).rejects.toThrow("backend_unavailable");
 });

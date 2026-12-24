@@ -281,9 +281,9 @@ describe("repository-owned Takosumi install UX", () => {
       ".",
       "deploy/cloudflare",
       "deploy/takoform",
-      "deploy/takoform-edge-v1",
+      "deploy/takoform-edge-v2",
     ]);
-    const edgeModule = manifest.install.modules["deploy/takoform-edge-v1"]!;
+    const edgeModule = manifest.install.modules["deploy/takoform-edge-v2"]!;
     expect(rootModule).toBeDefined();
     expect(managedModule).toBeDefined();
     expect(directModule).toBeDefined();
@@ -757,8 +757,8 @@ describe("repository-owned Takosumi install UX", () => {
     ).toEqual(["notification_push_gateway_url"]);
   });
 
-  test("Edge 1.0.0 module orders WorkerEndpoint after WorkerDeployment, keeps cleartext secrets out of manifest, and wires OIDC + launcher UX", async () => {
-    const edgeModule = manifest.install.modules["deploy/takoform-edge-v1"];
+  test("Edge 2.0.0 module uses native Worker/2.0.0 resources, keeps cleartext secrets out of manifest, and wires OIDC + launcher UX", async () => {
+    const edgeModule = manifest.install.modules["deploy/takoform-edge-v2"];
     expect(edgeModule).toBeDefined();
     const edgeInputNames = edgeModule!.inputs.map((input) => input.name);
     expect(edgeInputNames).toEqual([
@@ -811,21 +811,19 @@ describe("repository-owned Takosumi install UX", () => {
     ]);
     expect(JSON.stringify(edgeModule)).not.toContain('"http.endpoint"');
     const edgeMain = await readFile(
-      new URL("../deploy/takoform-edge-v1/main.tf", import.meta.url),
+      new URL("../deploy/takoform-edge-v2/main.tf", import.meta.url),
       "utf8",
     );
     expect(edgeMain).toContain(
       'source  = "registry.opentofu.org/takos-inc/edge"',
     );
-    expect(edgeMain).toContain('version = "~> 1.0"');
+    expect(edgeMain).toContain('version = "~> 2.0"');
+    expect(edgeMain).toContain('resource "edge_worker" "worker"');
     expect(edgeMain).toContain("private_inputs_wo");
     expect(edgeMain).toContain("private_inputs_wo_version");
-    expect(edgeMain).toContain('YURUCOMMU_RUNTIME_LANE = "portable"');
-    // WorkerEndpoint/1.0.0 MUST depend on WorkerDeployment and MUST NOT be read
-    // inside WorkerVersion / worker_vars (avoids DAG cycle and HTTP 409).
-    expect(edgeMain).toMatch(
-      /resource\s+"edge_worker_endpoint"\s+"worker"\s*\{[\s\S]*?depends_on\s*=\s*\[edge_worker_deployment\.worker\]/u,
-    );
-    expect(edgeMain).not.toContain("edge_worker_endpoint.worker.url");
+    expect(edgeMain).toContain('YURUCOMMU_RUNTIME_LANE = "cloudflare"');
+    expect(edgeMain).not.toContain("edge_module_worker");
+    expect(edgeMain).not.toContain("edge_worker_endpoint");
+    expect(edgeMain).not.toContain("edge_worker.worker.url");
   });
 });

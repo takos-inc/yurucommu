@@ -281,5 +281,22 @@
       ],
       "seededFrom": "live zero-redirect identity readback from https://yurucommu.com/artifacts/edge-v1/v2.5.2/ reconciled against deploy/takoform-edge-v1/variables.tf"
     }
+  },
+  "edgeV2Artifacts": {
+    "v2.5.4": {
+      "baseUrl": "https://yurucommu.com/artifacts/edge-v2/v2.5.4/",
+      "workerManifest": {
+        "url": "https://yurucommu.com/artifacts/edge-v2/v2.5.4/worker-manifest.json",
+        "sha256": "ae3fc5b736a8349b1713c4d787c1efdb0ff1c051128cc535b0db07f85803316f"
+      },
+      "schemaManifest": {
+        "url": "https://yurucommu.com/artifacts/edge-v2/v2.5.4/schema-manifest.json",
+        "sha256": "0b5f38b8674b44b042c68258c4a95a922a555e4bd5ee7b5e952b1b0f4bbe8a9c"
+      },
+      "usedByReleases": [
+        "v2.5.4"
+      ],
+      "seededFrom": "deterministic Edge 2.0.0 Worker and SQLiteMigration manifest build reconciled against deploy/takoform-edge-v2/variables.tf"
+    }
   }
 }

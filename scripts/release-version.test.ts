@@ -14,7 +14,7 @@ const [
   packageSource,
   moduleSource,
   takoformModuleSource,
-  edgeV1VariablesSource,
+  edgeV2VariablesSource,
   repositorySource,
   releaseLockSource,
   siteSource,
@@ -25,7 +25,7 @@ const [
   readFile(new URL("../main.tf", import.meta.url), "utf8"),
   readFile(new URL("../deploy/takoform/main.tf", import.meta.url), "utf8"),
   readFile(
-    new URL("../deploy/takoform-edge-v1/variables.tf", import.meta.url),
+    new URL("../deploy/takoform-edge-v2/variables.tf", import.meta.url),
     "utf8",
   ),
   readFile(new URL("../.well-known/takosumi.json", import.meta.url), "utf8"),
@@ -70,6 +70,16 @@ const releaseLock = JSON.parse(releaseLockSource) as {
     }
   >;
   edgeV1Artifacts?: Record<
+    string,
+    {
+      baseUrl: string;
+      workerManifest: { url: string; sha256: string };
+      schemaManifest: { url: string; sha256: string };
+      usedByReleases: string[];
+      seededFrom: string;
+    }
+  >;
+  edgeV2Artifacts?: Record<
     string,
     {
       baseUrl: string;
@@ -544,27 +554,41 @@ describe("release version", () => {
       );
       expect(entry.schemaManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
     }
+    const edgeV2 = releaseLock.edgeV2Artifacts;
+    expect(edgeV2).toBeDefined();
+    for (const [tag, entry] of Object.entries(edgeV2 ?? {})) {
+      const expectedBase = `https://yurucommu.com/artifacts/edge-v2/${tag}/`;
+      expect(entry.baseUrl).toBe(expectedBase);
+      expect(entry.workerManifest.url).toBe(
+        `${expectedBase}worker-manifest.json`,
+      );
+      expect(entry.workerManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
+      expect(entry.schemaManifest.url).toBe(
+        `${expectedBase}schema-manifest.json`,
+      );
+      expect(entry.schemaManifest.sha256).toMatch(/^[a-f0-9]{64}$/u);
+    }
     const activeWorkerUrl = deploymentDefault(
-      edgeV1VariablesSource,
+      edgeV2VariablesSource,
       "worker_manifest_url",
     );
     const activeWorkerSha = deploymentDefault(
-      edgeV1VariablesSource,
+      edgeV2VariablesSource,
       "worker_manifest_sha256",
     );
     const activeSchemaUrl = deploymentDefault(
-      edgeV1VariablesSource,
+      edgeV2VariablesSource,
       "schema_manifest_url",
     );
     const activeSchemaSha = deploymentDefault(
-      edgeV1VariablesSource,
+      edgeV2VariablesSource,
       "schema_manifest_sha256",
     );
     const activeTag = activeWorkerUrl?.match(
-      /\/artifacts\/edge-v1\/(v[^/]+)\/worker-manifest\.json$/u,
+      /\/artifacts\/edge-v2\/(v[^/]+)\/worker-manifest\.json$/u,
     )?.[1];
     expect(activeTag).toBeDefined();
-    expect(edgeV1?.[activeTag!]).toMatchObject({
+    expect(edgeV2?.[activeTag!]).toMatchObject({
       workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
       schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
     });
@@ -826,7 +850,7 @@ describe("release surface status", () => {
   });
 
   test("routes both website CTAs through the Git repository install entrypoint", () => {
-    // Both website CTAs point to the canonical takos-inc/yurucommu Edge 1.0.0
+    // Both website CTAs point to the canonical takos-inc/yurucommu Edge 2.0.0
     // module without pinning a legacy tako0614/takoform commit.
     const installHrefs = [
       ...siteSource.matchAll(
@@ -839,7 +863,7 @@ describe("release surface status", () => {
       const parsed = new URL(href.replaceAll("&amp;", "&"));
       expect(parsed.searchParams.get("git")).toBe(`${releaseRepository}.git`);
       expect(parsed.searchParams.has("kind")).toBe(false);
-      expect(parsed.searchParams.get("path")).toBe("deploy/takoform-edge-v1");
+      expect(parsed.searchParams.get("path")).toBe("deploy/takoform-edge-v2");
       expect(parsed.searchParams.has("ref")).toBe(false);
     }
     expect(siteSource).not.toContain("path=.");

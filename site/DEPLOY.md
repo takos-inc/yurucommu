@@ -65,27 +65,27 @@ guards:
 After the upload, the adapter reads both the immutable deployment URL and
 `https://yurucommu.com/`. Each response must be HTTP 200 and contain the exact
 checked `site/index.html` bytes. It also stages the current release's Edge
-`1.0.0` artifacts (`scripts/prepare-takoform-edge-v1-artifacts.ts`) into a
-temporary upload directory under `/artifacts/edge-v1/v<package-version>/`
+`2.0.0` artifacts (`scripts/prepare-takoform-edge-v2-artifacts.ts`) into a
+temporary upload directory under `/artifacts/edge-v2/v<package-version>/`
 without committing generated Worker bundles to Git, verifies SHA-256 agreement
-with `deploy/takoform-edge-v1/variables.tf` before upload, and reads back the
+with `deploy/takoform-edge-v2/variables.tf` before upload, and reads back the
 manifests and Worker entrypoint with `redirect: "manual"` and
 `accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). Because
 Cloudflare Pages replaces the full directory snapshot on every upload,
 `scripts/release-yurucommu-site.mjs` mechanically enforces append-only
-immutability against `release.lock.json` (`edgeV1Artifacts`):
+immutability against `release.lock.json` (`edgeV2Artifacts`):
 
 - Any attempt to mutate a previously locked tag's SHA-256 digests fails before
   upload (`PRE_UPLOAD_FAILURE`).
-- When a future release introduces a new Edge `1.0.0` artifact tag (`v2.5.4+`),
-  every previously locked version (`v2.5.2`, etc.) must be preserved byte-for-byte
-  in staging (via `YURUCOMMU_EDGE_V1_ARCHIVE_DIR`, or digest-pinned origin
-  hydration via `YURUCOMMU_EDGE_V1_HYDRATE_FROM_ORIGIN=1`), verified against
+- When a future release introduces a new Edge `2.0.0` artifact tag (`v2.5.5+`),
+  every previously locked version (`v2.5.4`, etc.) must be preserved byte-for-byte
+  in staging (via `YURUCOMMU_EDGE_V2_ARCHIVE_DIR`, or digest-pinned origin
+  hydration via `YURUCOMMU_EDGE_V2_HYDRATE_FROM_ORIGIN=1`), verified against
   `release.lock.json` before upload, and read back after upload.
-- Setting `YURUCOMMU_EDGE_V1_R2_BUCKET=<bucket>` mirrors all staged versions
+- Setting `YURUCOMMU_EDGE_V2_R2_BUCKET=<bucket>` mirrors all staged versions
   (payloads before manifests) to an append-only R2 backup bucket, skipping
   identical keys and refusing to overwrite any existing key whose bytes differ,
-  without changing `https://yurucommu.com/artifacts/edge-v1/*` URLs.
+  without changing `https://yurucommu.com/artifacts/edge-v2/*` URLs.
 
 A failed readback does not trigger a retry.
 
