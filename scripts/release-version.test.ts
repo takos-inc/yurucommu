@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   chmod,
   mkdtemp,
@@ -584,14 +585,39 @@ describe("release version", () => {
       edgeV2VariablesSource,
       "schema_manifest_sha256",
     );
-    const activeTag = activeWorkerUrl?.match(
-      /\/artifacts\/edge-v2\/(v[^/]+)\/worker-manifest\.json$/u,
-    )?.[1];
-    expect(activeTag).toBeDefined();
-    expect(edgeV2?.[activeTag!]).toMatchObject({
-      workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
-      schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
-    });
+    const rawGithubBase =
+      "https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/";
+    if (activeWorkerUrl?.startsWith(rawGithubBase)) {
+      expect(activeWorkerUrl).toBe(`${rawGithubBase}worker-manifest.json`);
+      expect(activeSchemaUrl).toBe(`${rawGithubBase}schema-manifest.json`);
+      const checkedInWorkerBytes = readFileSync(
+        new URL(
+          "../deploy/takoform-edge-v2/artifacts/worker-manifest.json",
+          import.meta.url,
+        ),
+      );
+      const checkedInSchemaBytes = readFileSync(
+        new URL(
+          "../deploy/takoform-edge-v2/artifacts/schema-manifest.json",
+          import.meta.url,
+        ),
+      );
+      expect(activeWorkerSha).toBe(
+        createHash("sha256").update(checkedInWorkerBytes).digest("hex"),
+      );
+      expect(activeSchemaSha).toBe(
+        createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
+      );
+    } else {
+      const activeTag = activeWorkerUrl?.match(
+        /\/artifacts\/edge-v2\/(v[^/]+)\/worker-manifest\.json$/u,
+      )?.[1];
+      expect(activeTag).toBeDefined();
+      expect(edgeV2?.[activeTag!]).toMatchObject({
+        workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
+        schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
+      });
+    }
   });
 
   test("matches the Git tag when the release workflow runs", () => {
