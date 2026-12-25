@@ -43685,7 +43685,12 @@ function hasFileExtension(pathname) {
 }
 function resolveAssetPath(request) {
   const url = new URL(request.url);
-  let pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
   if (pathname === "" || pathname === "/") return "index.html";
   if (pathname.endsWith("/")) pathname += "index.html";
   return pathname.startsWith("/") ? pathname.slice(1) : pathname;
@@ -43716,7 +43721,16 @@ function createEmbeddedAssetsFetcher(assets) {
   return {
     async fetch(input, init) {
       const request = input instanceof Request ? input : new Request(input, init);
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { allow: "GET, HEAD" }
+        });
+      }
       const assetPath = resolveAssetPath(request);
+      if (assetPath === null) {
+        return new Response("Bad Request", { status: 400 });
+      }
       const resolvedAsset = embeddedAssets[assetPath] ? assetPath : !hasFileExtension(assetPath) && isNavigationRequest(request) ? "index.html" : void 0;
       if (!resolvedAsset) return new Response("Not found", { status: 404 });
       return createAssetResponse(resolvedAsset, request);
