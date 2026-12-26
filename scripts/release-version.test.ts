@@ -405,8 +405,9 @@ exit 1
 }
 
 describe("release version", () => {
-  test("records the stable fresh-install release while retaining authoritative rollback pins", () => {
-    expect(packageVersion).toBe("2.5.4");
+  test("keeps the next release candidate separate from authoritative published pins", () => {
+    expect(packageVersion).toBe("2.5.6");
+    expect(releaseLock.releases[packageTag]).toBeUndefined();
     expect(changelogSource).toContain("## 2.5.4 - 2026-12-09");
     expect(changelogSource).toContain("## 2.5.3 - 2026-12-09");
     expect(changelogSource).toContain("## 2.5.2 - 2026-11-17");
@@ -613,10 +614,32 @@ describe("release version", () => {
         /\/artifacts\/edge-v2\/(v[^/]+)\/worker-manifest\.json$/u,
       )?.[1];
       expect(activeTag).toBeDefined();
-      expect(edgeV2?.[activeTag!]).toMatchObject({
-        workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
-        schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
-      });
+      if (edgeV2?.[activeTag!]) {
+        expect(edgeV2[activeTag!]).toMatchObject({
+          workerManifest: { url: activeWorkerUrl, sha256: activeWorkerSha },
+          schemaManifest: { url: activeSchemaUrl, sha256: activeSchemaSha },
+        });
+      } else {
+        expect(activeTag).toBe(packageTag);
+        const checkedInWorkerBytes = readFileSync(
+          new URL(
+            "../deploy/takoform-edge-v2/artifacts/worker-manifest.json",
+            import.meta.url,
+          ),
+        );
+        const checkedInSchemaBytes = readFileSync(
+          new URL(
+            "../deploy/takoform-edge-v2/artifacts/schema-manifest.json",
+            import.meta.url,
+          ),
+        );
+        expect(activeWorkerSha).toBe(
+          createHash("sha256").update(checkedInWorkerBytes).digest("hex"),
+        );
+        expect(activeSchemaSha).toBe(
+          createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
+        );
+      }
     }
   });
 

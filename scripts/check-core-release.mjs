@@ -12,10 +12,11 @@ import { fileURLToPath } from "node:url";
 // build-time push fallback, so browser push stays unconfigured on 4.1.x.
 // Releases before 4.1.12 can falsely acknowledge logout after a storage fault
 // and do not enforce this product's singleOwner composition option.
-// Core/API 4.2.1 accepts the Takosumi per-app claims (`app_role`) in the ID
+// Core/API 4.3.0 adds the current bounded D1 query paths and accepts the
+// Takosumi per-app claims (`app_role`) in the ID
 // token; 4.2.0 and earlier refuse them, so a fresh managed install never
 // creates its first owner.
-export const MINIMUM_PRODUCT_RELEASE = "4.2.1";
+export const MINIMUM_PRODUCT_RELEASE = "4.3.0";
 
 const PACKAGE_NAMES = ["@takosjp/yurucommu-core", "@takosjp/yurucommu-api"];
 const REQUIRED_API_EXPORTS = [

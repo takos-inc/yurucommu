@@ -122,13 +122,22 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
       );
     }
 
-    // Pinned default schema_manifest_sha256 in deploy/takoform-edge-v2/variables.tf
-    // must match the real schema bundle deterministically.
+    // The module pins the tracked manifest bytes; the release site stages
+    // those exact bytes at the versioned URL without rewriting their payload
+    // URLs.
     const variablesTf = await readFile(
       new URL("../deploy/takoform-edge-v2/variables.tf", import.meta.url),
       "utf8",
     );
-    expect(variablesTf).toContain(result.tfvars.schema_manifest_sha256);
+    const checkedInSchemaBytes = await readFile(
+      new URL(
+        "../deploy/takoform-edge-v2/artifacts/schema-manifest.json",
+        import.meta.url,
+      ),
+    );
+    expect(variablesTf).toContain(
+      createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
+    );
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

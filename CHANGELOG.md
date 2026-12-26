@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Prepare the next Worker release from the published Core/API `4.3.0` pair,
+  with a verified data-preserving update from the immutable `v2.2.0` Worker.
+- The published `4.3.0` pair does not include Core main's later D1 `IN`-query
+  chunking change (`45f3b1f82`); full Store stability still depends on a paired
+  public Core/API release containing that fix.
+- Keep the published release and Edge v2 artifact history append-only. The
+  next Edge v2 artifact candidate stays outside `release.lock.json` until its
+  immutable publication and readback are complete.
+
 ## 2.5.4 - 2026-12-09
 
 - Upgrade `deploy/takoform-edge-v1/.terraform.lock.hcl` to `takos-inc/edge`
