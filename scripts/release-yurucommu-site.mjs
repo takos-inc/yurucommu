@@ -64,6 +64,8 @@ const EDGE_V2_MANIFEST_URL_PATTERN = new RegExp(
   `^${PUBLIC_ORIGIN.replaceAll(".", "\\.")}/artifacts/edge-v2/v([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/(worker|schema)-manifest\\.json$`,
   "u",
 );
+const EDGE_V2_RAW_MANIFEST_URL_PATTERN =
+  /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/yurucommu\/([0-9a-f]{40})\/deploy\/takoform-edge-v2\/artifacts\/(worker|schema)-manifest\.json$/u;
 const ENVIRONMENTS = new Set(["integration", "production"]);
 const IMMUTABLE_HOST = new RegExp(
   `^[a-z0-9-]+\\.${PROJECT}\\.pages\\.dev$`,
@@ -170,26 +172,45 @@ function readPinnedEdgeV2Artifacts(repo) {
     varsSource,
     "schema_manifest_sha256",
   );
-  const workerMatch = EDGE_V2_MANIFEST_URL_PATTERN.exec(
+  const workerMirrorMatch = EDGE_V2_MANIFEST_URL_PATTERN.exec(
     workerManifestUrl ?? "",
   );
-  const schemaMatch = EDGE_V2_MANIFEST_URL_PATTERN.exec(
+  const schemaMirrorMatch = EDGE_V2_MANIFEST_URL_PATTERN.exec(
     schemaManifestUrl ?? "",
   );
-  if (workerMatch?.[2] !== "worker") {
+  const workerRawMatch = EDGE_V2_RAW_MANIFEST_URL_PATTERN.exec(
+    workerManifestUrl ?? "",
+  );
+  const schemaRawMatch = EDGE_V2_RAW_MANIFEST_URL_PATTERN.exec(
+    schemaManifestUrl ?? "",
+  );
+  let version;
+  let sourceCommit = null;
+  if (
+    workerMirrorMatch?.[2] === "worker" &&
+    schemaMirrorMatch?.[2] === "schema"
+  ) {
+    version = workerMirrorMatch[1];
+    if (schemaMirrorMatch[1] !== version) {
+      throw new Error(
+        `${EDGE_V2_VARIABLES_PATH} schema_manifest_url version v${schemaMirrorMatch[1]} does not match worker_manifest_url version v${version}`,
+      );
+    }
+  } else if (
+    workerRawMatch?.[2] === "worker" &&
+    schemaRawMatch?.[2] === "schema" &&
+    workerRawMatch[1] === schemaRawMatch[1]
+  ) {
+    sourceCommit = workerRawMatch[1];
+    version = JSON.parse(
+      readFileSync(resolve(repo, "package.json"), "utf8"),
+    ).version;
+    if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/u.test(version)) {
+      throw new Error("package.json version is not a stable SemVer release");
+    }
+  } else {
     throw new Error(
-      `${EDGE_V2_VARIABLES_PATH} worker_manifest_url is ${workerManifestUrl ?? "<missing>"}, expected ${PUBLIC_ORIGIN}/artifacts/edge-v2/v<version>/worker-manifest.json`,
-    );
-  }
-  if (schemaMatch?.[2] !== "schema") {
-    throw new Error(
-      `${EDGE_V2_VARIABLES_PATH} schema_manifest_url is ${schemaManifestUrl ?? "<missing>"}, expected ${PUBLIC_ORIGIN}/artifacts/edge-v2/v<version>/schema-manifest.json`,
-    );
-  }
-  const version = workerMatch[1];
-  if (schemaMatch[1] !== version) {
-    throw new Error(
-      `${EDGE_V2_VARIABLES_PATH} schema_manifest_url version v${schemaMatch[1]} does not match worker_manifest_url version v${version}`,
+      `${EDGE_V2_VARIABLES_PATH} worker and schema manifest URLs must both use one versioned yurucommu.com mirror or one exact 40-character Git commit URL`,
     );
   }
   const tag = `v${version}`;
@@ -210,6 +231,7 @@ function readPinnedEdgeV2Artifacts(repo) {
     tag,
     prefix,
     baseUrl,
+    sourceCommit,
     workerManifestUrl,
     workerManifestSha256,
     schemaManifestUrl,
@@ -223,7 +245,7 @@ function readPinnedEdgeV2Artifacts(repo) {
  * immutable source URL. The versioned yurucommu.com URL is a public mirror of
  * these bytes; it is not their source identity.
  */
-export function readEdgeV2ArtifactSource(repo = REPO) {
+export function readEdgeV2ArtifactSource(repo = REPO, descriptorCommit = null) {
   const workerManifestBytes = readFileSync(
     resolve(repo, EDGE_V2_ARTIFACTS_PATH, "worker-manifest.json"),
   );
@@ -303,7 +325,37 @@ export function readEdgeV2ArtifactSource(repo = REPO) {
       );
     }
   }
-  return { sourceCommit, baseUrl };
+  if (descriptorCommit !== null) {
+    if (!/^[0-9a-f]{40}$/u.test(descriptorCommit)) {
+      throw new Error("Edge v2 descriptor source must be an exact Git commit");
+    }
+    for (const [path, localBytes] of [
+      ["worker-manifest.json", workerManifestBytes],
+      ["schema-manifest.json", schemaManifestBytes],
+    ]) {
+      const gitObject = spawnSync(
+        "git",
+        ["show", `${descriptorCommit}:${EDGE_V2_ARTIFACTS_PATH}/${path}`],
+        {
+          cwd: repo,
+          encoding: null,
+          maxBuffer: MAX_MANIFEST_BYTES + 1024,
+          timeout: FETCH_TIMEOUT_MS,
+        },
+      );
+      if (gitObject.error) throw gitObject.error;
+      if (
+        gitObject.status !== 0 ||
+        !Buffer.isBuffer(gitObject.stdout) ||
+        !gitObject.stdout.equals(localBytes)
+      ) {
+        throw new Error(
+          `pinned Edge v2 descriptor commit ${descriptorCommit} differs for ${path}`,
+        );
+      }
+    }
+  }
+  return { sourceCommit, descriptorCommit, baseUrl };
 }
 
 function edgeV2ContentType(relPath) {
@@ -941,8 +993,8 @@ async function stageSiteWithEdgeV2Artifacts({
       }
     }
     const artifactSource = stageHook
-      ? { sourceCommit: null, baseUrl: pinned.baseUrl }
-      : readEdgeV2ArtifactSource(repo);
+      ? { sourceCommit: null, descriptorCommit: null, baseUrl: pinned.baseUrl }
+      : readEdgeV2ArtifactSource(repo, pinned.sourceCommit);
     const artifactDir = join(artifactParent, pinned.tag);
     if (stageHook) {
       await stageHook({
@@ -1032,6 +1084,7 @@ async function stageSiteWithEdgeV2Artifacts({
         tag: pinned.tag,
         prefix: pinned.prefix,
         sourceCommit: artifactSource.sourceCommit,
+        descriptorCommit: artifactSource.descriptorCommit,
         preservedTags: priorTags,
         files: readbackFiles,
       },

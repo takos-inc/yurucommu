@@ -76,6 +76,10 @@ Cloudflare Pages replaces the full directory snapshot on every upload,
 `scripts/release-yurucommu-site.mjs` mechanically enforces append-only
 immutability against `release.lock.json` (`edgeV2Artifacts`):
 
+The Edge module fetches its default manifests from exact raw GitHub commit URLs.
+The versioned website paths are an independently checked mirror and never
+replace the runtime source pin.
+
 - Any attempt to mutate a previously locked tag's SHA-256 digests fails before
   upload (`PRE_UPLOAD_FAILURE`).
 - When a future release introduces a new Edge `2.0.0` artifact tag (`v2.5.6+`),

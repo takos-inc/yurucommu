@@ -34,7 +34,7 @@ variable "app_url" {
 variable "worker_manifest_url" {
   description = "Public HTTPS URL of the Worker/2.0.0 code manifest JSON (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/worker-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/371722f3e8459761b80256f7c8a11a22d1b0180f/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
   nullable    = false
 
   validation {
@@ -63,7 +63,7 @@ variable "worker_manifest_sha256" {
 variable "schema_manifest_url" {
   description = "Public HTTPS URL of the SQLiteMigration/2.0.0 manifest JSON (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/schema-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/371722f3e8459761b80256f7c8a11a22d1b0180f/deploy/takoform-edge-v2/artifacts/schema-manifest.json"
   nullable    = false
 
   validation {

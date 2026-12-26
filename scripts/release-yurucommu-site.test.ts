@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -40,11 +40,23 @@ async function cleanFixture<T>(
 }
 
 describe("small yurucommu Pages publisher", () => {
-  test("pins current Edge v2 payloads to one exact commit and verifies Git object bytes", () => {
-    const source = readEdgeV2ArtifactSource(
-      new URL("../", import.meta.url).pathname,
+  test("pins current Edge v2 descriptors and payloads to exact commits and verifies Git object bytes", async () => {
+    const repo = new URL("../", import.meta.url).pathname;
+    const variablesTf = await readFile(
+      new URL("../deploy/takoform-edge-v2/variables.tf", import.meta.url),
+      "utf8",
     );
+    const descriptorUrl = variablesTf.match(
+      /variable "worker_manifest_url" \{[\s\S]*?default\s+=\s+"([^"]+)"/u,
+    )?.[1];
+    const descriptorCommit =
+      /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/yurucommu\/([a-f0-9]{40})\/deploy\/takoform-edge-v2\/artifacts\/worker-manifest\.json$/u.exec(
+        descriptorUrl ?? "",
+      )?.[1];
+    expect(descriptorCommit).toMatch(/^[a-f0-9]{40}$/u);
+    const source = readEdgeV2ArtifactSource(repo, descriptorCommit!);
     expect(source.sourceCommit).toMatch(/^[a-f0-9]{40}$/u);
+    expect(source.descriptorCommit).toBe(descriptorCommit);
     expect(source.baseUrl).toBe(
       `https://raw.githubusercontent.com/takos-inc/yurucommu/${source.sourceCommit}/deploy/takoform-edge-v2/artifacts/`,
     );
@@ -1102,12 +1114,18 @@ describe("small yurucommu Pages publisher", () => {
           },
         }),
       );
+      await writeFile(
+        join(repo, "package.json"),
+        JSON.stringify({ version: "2.5.6" }),
+      );
       await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
         recursive: true,
       });
+      const descriptorBase =
+        "https://raw.githubusercontent.com/takos-inc/yurucommu/371722f3e8459761b80256f7c8a11a22d1b0180f/deploy/takoform-edge-v2/artifacts/";
       await writeFile(
         join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
+        `variable "worker_manifest_url" {\n  default = "${descriptorBase}worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "${descriptorBase}schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
       );
       const unlockedProd = await deployYurucommuSite({
         repo,

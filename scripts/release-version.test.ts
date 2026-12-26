@@ -586,10 +586,15 @@ describe("release version", () => {
       edgeV2VariablesSource,
       "schema_manifest_sha256",
     );
-    const rawGithubBase =
-      "https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/";
-    if (activeWorkerUrl?.startsWith(rawGithubBase)) {
-      expect(activeWorkerUrl).toBe(`${rawGithubBase}worker-manifest.json`);
+    const rawGithubMatch =
+      /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/yurucommu\/([a-f0-9]{40})\/deploy\/takoform-edge-v2\/artifacts\/worker-manifest\.json$/u.exec(
+        activeWorkerUrl ?? "",
+      );
+    if (rawGithubMatch) {
+      const rawGithubBase = activeWorkerUrl!.slice(
+        0,
+        -"worker-manifest.json".length,
+      );
       expect(activeSchemaUrl).toBe(`${rawGithubBase}schema-manifest.json`);
       const checkedInWorkerBytes = readFileSync(
         new URL(

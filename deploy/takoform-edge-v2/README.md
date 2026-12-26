@@ -22,7 +22,7 @@ Edge `2.0.0` Hosts fetch `Worker/2.0.0` and `SQLiteMigration/2.0.0` manifests an
   - `worker-manifest.json`: `{ "entrypoint": "yurucommu-worker.js", "files": [{ "path", "url", "sha256", "moduleType": "esm" }] }`
   - `schema-manifest.json`: `{ "files": [{ "path": "migrations/...", "url", "sha256" }, ...] }`
 
-`deploy/takoform-edge-v2/variables.tf` pins the descriptor manifests to the versioned yurucommu.com artifact mirror. Each manifest pins its Worker and migration payload URLs to one exact 40-character `takos-inc/yurucommu` Git commit. The site release lane checks those Git objects against the local artifacts, rebuilds the current Worker, verifies the manifest digests, and stages the versioned mirror without changing the payload source URLs.
+`deploy/takoform-edge-v2/variables.tf` pins the descriptor manifests to one exact 40-character `takos-inc/yurucommu` Git commit. Each manifest also pins its Worker and migration payload URLs to an exact source commit. The site release lane checks those Git objects against the local artifacts, rebuilds the current Worker, verifies the manifest digests, and stages the versioned yurucommu.com mirror as an archive. Runtime installs do not depend on the website mirror.
 
 Do not use a moving `main` URL in a newly generated manifest. Prepare a new payload source commit first, then point the manifest payload URLs at that commit and update the descriptor digests. Keep prior published versions in `release.lock.json` append-only; an unpublished candidate stays out of that lock until its publication readback is complete.
 
