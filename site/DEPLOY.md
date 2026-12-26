@@ -66,9 +66,10 @@ After the upload, the adapter reads both the immutable deployment URL and
 `https://yurucommu.com/`. Each response must be HTTP 200 and contain the exact
 checked `site/index.html` bytes. It also stages the current release's Edge
 `2.0.0` artifacts (`scripts/prepare-takoform-edge-v2-artifacts.ts`) into a
-temporary upload directory under `/artifacts/edge-v2/v<package-version>/`
-without committing generated Worker bundles to Git, verifies SHA-256 agreement
-with `deploy/takoform-edge-v2/variables.tf` before upload, and reads back the
+temporary upload directory under `/artifacts/edge-v2/v<package-version>/`,
+using payload URLs from one exact Git commit recorded in the checked-in
+manifests. It verifies the local Git object bytes and SHA-256 agreement with
+`deploy/takoform-edge-v2/variables.tf` before upload, and reads back the
 manifests and Worker entrypoint with `redirect: "manual"` and
 `accept-encoding: identity` (HTTP 200, zero redirects, exact SHA-256). Because
 Cloudflare Pages replaces the full directory snapshot on every upload,
@@ -77,7 +78,7 @@ immutability against `release.lock.json` (`edgeV2Artifacts`):
 
 - Any attempt to mutate a previously locked tag's SHA-256 digests fails before
   upload (`PRE_UPLOAD_FAILURE`).
-- When a future release introduces a new Edge `2.0.0` artifact tag (`v2.5.5+`),
+- When a future release introduces a new Edge `2.0.0` artifact tag (`v2.5.6+`),
   every previously locked version (`v2.5.4`, etc.) must be preserved byte-for-byte
   in staging (via `YURUCOMMU_EDGE_V2_ARCHIVE_DIR`, or digest-pinned origin
   hydration via `YURUCOMMU_EDGE_V2_HYDRATE_FROM_ORIGIN=1`), verified against

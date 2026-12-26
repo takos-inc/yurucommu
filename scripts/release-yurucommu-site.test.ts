@@ -7,6 +7,7 @@ import {
   deployYurucommuSite,
   mirrorEdgeV2ArtifactsToR2,
   parsePagesDeploymentUrl,
+  readEdgeV2ArtifactSource,
   readLockedEdgeV2Artifacts,
   YurucommuSiteReleaseFailure,
 } from "./release-yurucommu-site.mjs";
@@ -39,6 +40,16 @@ async function cleanFixture<T>(
 }
 
 describe("small yurucommu Pages publisher", () => {
+  test("pins current Edge v2 payloads to one exact commit and verifies Git object bytes", () => {
+    const source = readEdgeV2ArtifactSource(
+      new URL("../", import.meta.url).pathname,
+    );
+    expect(source.sourceCommit).toMatch(/^[a-f0-9]{40}$/u);
+    expect(source.baseUrl).toBe(
+      `https://raw.githubusercontent.com/takos-inc/yurucommu/${source.sourceCommit}/deploy/takoform-edge-v2/artifacts/`,
+    );
+  });
+
   test("accepts a dirty non-main integration worktree and uploads once", () =>
     cleanFixture(async ({ repo, index }) => {
       let checks = 0;
@@ -1096,7 +1107,7 @@ describe("small yurucommu Pages publisher", () => {
       });
       await writeFile(
         join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
-        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${"7".repeat(64)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.6/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${"8".repeat(64)}"\n}\n`,
       );
       const unlockedProd = await deployYurucommuSite({
         repo,
@@ -1112,7 +1123,7 @@ describe("small yurucommu Pages publisher", () => {
       }).catch((error) => error);
       expect(failureOf(unlockedProd).phase).toBe("PRE_UPLOAD_FAILURE");
       expect(unlockedProd.message).toContain(
-        "refusing to deploy unlocked Edge v2 artifact v2.5.5 to production",
+        "refusing to deploy unlocked Edge v2 artifact v2.5.6 to production",
       );
 
       // 3. Mid-R2 write failure classifies as POST_UPLOAD_INDETERMINATE with r2Mirror evidence.

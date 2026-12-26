@@ -51,7 +51,7 @@ variable "worker_manifest_url" {
 variable "worker_manifest_sha256" {
   description = "Lowercase 64-hex SHA-256 digest of the Worker/2.0.0 code manifest JSON bytes."
   type        = string
-  default     = "c69854a0d03ef009153c35ee4b0d8db8286c2aa935ccd8ad06f33b923000b958"
+  default     = "6b543d79789ef7d1f0cec93b43509fcad1b68f07c94db690de526a48884750f9"
   nullable    = false
 
   validation {
@@ -80,7 +80,7 @@ variable "schema_manifest_url" {
 variable "schema_manifest_sha256" {
   description = "Lowercase 64-hex SHA-256 digest of the SQLiteMigration/2.0.0 manifest JSON bytes."
   type        = string
-  default     = "cc27f4e41773edfc50659c0af2206e4ebcad3958dcdd91703412458b55ed0789"
+  default     = "10632dc103757f75ab48816a789d20a0afec28422cd9d21c93a5cfe638f43db7"
   nullable    = false
 
   validation {
