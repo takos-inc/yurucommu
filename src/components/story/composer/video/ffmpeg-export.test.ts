@@ -82,7 +82,6 @@ const { mock } = await import("bun:test");
 mock.module("@ffmpeg/ffmpeg", () => ({ FFmpeg: StubFFmpeg }));
 mock.module("@ffmpeg/util", () => ({
   fetchFile: async () => new Uint8Array([1, 2, 3]),
-  toBlobURL: async (url) => url,
 }));
 const revoked = state.revocations;
 globalThis.URL.createObjectURL = () => "blob:story-video";
@@ -107,6 +106,13 @@ globalThis.document = {
   },
 };
 const ffmpeg = await import(config.target);
+const coreFixtures = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])];
+for (let index = 0; index < ffmpeg.FFMPEG_CORE_ASSET_PINS.length; index += 1) {
+  const pin = ffmpeg.FFMPEG_CORE_ASSET_PINS[index];
+  pin.bytes = coreFixtures[index].byteLength;
+  pin.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", coreFixtures[index])), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+globalThis.fetch = async (url) => new Response(String(url).endsWith("ffmpeg-core.js") ? coreFixtures[0] : coreFixtures[1], { status: 200 });
 const file = new Blob(["video"], { type: "video/mp4" });
 const makeCanvas = (hang = false) => ({
   toBlob(callback) {

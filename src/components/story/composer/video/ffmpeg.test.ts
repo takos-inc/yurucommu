@@ -37,6 +37,18 @@ const settleWithin = async (promise, limit = 150) => {
   return result;
 };
 
+const configureCore = async (module, fetchImpl) => {
+  const fixtures = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])];
+  for (let index = 0; index < module.FFMPEG_CORE_ASSET_PINS.length; index += 1) {
+    const pin = module.FFMPEG_CORE_ASSET_PINS[index];
+    pin.bytes = fixtures[index].byteLength;
+    pin.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", fixtures[index])), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  globalThis.fetch = fetchImpl ?? (async (url) => new Response(url.endsWith("ffmpeg-core.js") ? fixtures[0] : fixtures[1], { status: 200 }));
+  let objectURL = 0;
+  globalThis.URL.createObjectURL = () => "blob:download-" + ++objectURL;
+};
+
 let result;
 
 if (config.case === "init") {
@@ -58,13 +70,11 @@ if (config.case === "init") {
     }
   }
   mock.module("@ffmpeg/ffmpeg", () => ({ FFmpeg: StubFFmpeg }));
-  mock.module("@ffmpeg/util", () => ({
-    fetchFile: async () => new Uint8Array(),
-    toBlobURL: async (url) => url,
-  }));
+  mock.module("@ffmpeg/util", () => ({ fetchFile: async () => new Uint8Array() }));
   // The production module itself is the real file under test and lives in
   // this isolated child process, so dependency mocks cannot leak to other suites.
   const ffmpegModule = await import(config.ffmpegModuleURL);
+  await configureCore(ffmpegModule);
   const first = ffmpegModule.initFFmpeg();
   await Promise.resolve();
   await Promise.resolve();
@@ -99,23 +109,38 @@ if (config.case === "init") {
     terminate() { terminated.push(this.instance); }
   }
   mock.module("@ffmpeg/ffmpeg", () => ({ FFmpeg: StubFFmpeg }));
-  mock.module("@ffmpeg/util", () => ({
-    fetchFile: async () => new Uint8Array(),
-    toBlobURL: () => {
-      const url = "blob:download-" + ++downloadCount;
-      if (downloadCount === 1) {
-        return new Promise((resolve) => { releaseDownload = () => resolve(url); });
-      }
-      return Promise.resolve(url);
-    },
-  }));
+  mock.module("@ffmpeg/util", () => ({ fetchFile: async () => new Uint8Array() }));
   const target = await import(config.ffmpegModuleURL);
+  await configureCore(target, (url, options) => {
+    if (String(url).endsWith("ffmpeg-core.js") && ++downloadCount === 1) {
+      return new Promise((resolve) => {
+        releaseDownload = () => resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+      });
+    }
+    return Promise.resolve(new Response(String(url).endsWith("ffmpeg-core.js")
+      ? new Uint8Array([1, 2, 3])
+      : new Uint8Array([4, 5]), { status: 200 }));
+  });
   const first = await settleWithin(target.initFFmpeg());
   const retry = await settleWithin(target.initFFmpeg());
   releaseDownload();
   await new Promise((resolve) => nativeSetTimeout(resolve, 20));
   const cached = await settleWithin(target.initFFmpeg());
   result = { first, retry, cached, instanceCount, loads, terminated, revocations };
+} else if (config.case === "integrityFailure") {
+  let loadCount = 0;
+  const terminated = [];
+  class StubFFmpeg {
+    load() { loadCount += 1; return Promise.resolve(); }
+    terminate() { terminated.push(true); }
+  }
+  mock.module("@ffmpeg/ffmpeg", () => ({ FFmpeg: StubFFmpeg }));
+  mock.module("@ffmpeg/util", () => ({ fetchFile: async () => new Uint8Array() }));
+  const target = await import(config.ffmpegModuleURL);
+  await configureCore(target);
+  target.FFMPEG_CORE_ASSET_PINS[0].sha256 = "00".repeat(32);
+  const observation = await settleWithin(target.initFFmpeg());
+  result = { observation, loadCount, terminated };
 } else {
   const { getVideoDuration } = await import(config.storyVideoModuleURL);
   const revocations = [];
@@ -214,6 +239,17 @@ describe("Story FFmpeg timeouts", () => {
       "blob:download-3",
       "blob:download-4",
     ]);
+  });
+
+  test("rejects a core whose bytes do not match the pinned digest before worker load", async () => {
+    const result = await runHarness("integrityFailure");
+
+    expect(result.observation).toEqual({
+      status: "rejected",
+      error: "FFmpeg ffmpeg-core.js integrity verification failed",
+    });
+    expect(result.loadCount).toBe(0);
+    expect(result.terminated).toEqual([true]);
   });
 
   test("uses the short fallback when metadata reports an error", async () => {

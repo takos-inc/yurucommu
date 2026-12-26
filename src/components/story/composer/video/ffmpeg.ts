@@ -1,6 +1,6 @@
 // FFmpeg utility for Story composition
 import { FFmpeg } from "@ffmpeg/ffmpeg";
-import { fetchFile, toBlobURL } from "@ffmpeg/util";
+import { fetchFile } from "@ffmpeg/util";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../canvas/story-canvas-model.ts";
 import { FFmpegError } from "./ffmpeg-error.ts";
 import {
@@ -15,6 +15,26 @@ const FFMPEG_INIT_TIMEOUT = 60000; // 1 min (initialization)
 const FFMPEG_DOWNLOAD_CORE_TIMEOUT = 30000; // 30s (core download)
 const FFMPEG_DOWNLOAD_WASM_TIMEOUT = 60000; // 1 min (WASM download)
 
+// These are the exact ESM files from @ffmpeg/core@0.12.6. The 32 MB WASM is
+// intentionally fetched lazily instead of embedding it in the Worker bundle.
+export const FFMPEG_CORE_ASSET_PINS = [
+  {
+    name: "ffmpeg-core.js",
+    path: "ffmpeg-core.js",
+    contentType: "text/javascript",
+    bytes: 114494,
+    sha256: "c972f5abeafcd5f3949e54edfbdc74a9badb27025809feb1945d468ffbcfb7f1",
+  },
+  {
+    name: "ffmpeg-core.wasm",
+    path: "ffmpeg-core.wasm",
+    contentType: "application/wasm",
+    bytes: 32129114,
+    sha256: "2390efa7fb66e7e42dbae15427571a5ffc96b829480904c30f471f0a78967f61",
+  },
+] as const;
+const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+
 // Timeout utility
 function withTimeout<T>(
   promise: Promise<T>,
@@ -26,6 +46,69 @@ function withTimeout<T>(
     timer = setTimeout(() => reject(new FFmpegError(message)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
+async function fetchVerifiedCoreAsset(
+  asset: (typeof FFMPEG_CORE_ASSET_PINS)[number],
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(`${FFMPEG_CORE_BASE_URL}/${asset.path}`, {
+    cache: "force-cache",
+    credentials: "omit",
+    mode: "cors",
+    redirect: "error",
+    signal,
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    throw new FFmpegError(
+      `FFmpeg ${asset.name} download failed (HTTP ${response.status})`,
+    );
+  }
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength !== asset.bytes) {
+    throw new FFmpegError(`FFmpeg ${asset.name} size verification failed`);
+  }
+  const digest = toHex(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+  );
+  if (digest !== asset.sha256) {
+    throw new FFmpegError(`FFmpeg ${asset.name} integrity verification failed`);
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: asset.contentType }));
+}
+
+function withAbortTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(new FFmpegError(message));
+    }, ms);
+  });
+  const work = operation(controller.signal).then((value) => {
+    // Fetch implementations may finish after abort. Revoke a Blob URL created
+    // by that late response because the timeout race no longer owns its result.
+    if (timedOut && typeof value === "string" && value.startsWith("blob:")) {
+      URL.revokeObjectURL(value);
+    }
+    return value;
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
 // Singleton FFmpeg instance
@@ -75,22 +158,17 @@ export async function initFFmpeg(): Promise<FFmpeg> {
     return url;
   };
   const initialize = async () => {
-    const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
     const [coreURL, wasmURL] = await Promise.all([
-      withTimeout(
-        toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript").then(
-          captureURL,
-        ),
+      withAbortTimeout(
+        (signal) => fetchVerifiedCoreAsset(FFMPEG_CORE_ASSET_PINS[0], signal),
         FFMPEG_DOWNLOAD_CORE_TIMEOUT,
         "FFmpeg core download timed out",
-      ),
-      withTimeout(
-        toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm").then(
-          captureURL,
-        ),
+      ).then(captureURL),
+      withAbortTimeout(
+        (signal) => fetchVerifiedCoreAsset(FFMPEG_CORE_ASSET_PINS[1], signal),
         FFMPEG_DOWNLOAD_WASM_TIMEOUT,
         "FFmpeg WASM download timed out",
-      ),
+      ).then(captureURL),
     ]);
     await instance.load({ coreURL, wasmURL });
   };
