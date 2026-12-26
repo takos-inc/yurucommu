@@ -5,6 +5,7 @@ import path from "node:path";
 import { getDbSQLite, type Env } from "@takosjp/yurucommu-core/server";
 import { PRODUCT_WIRE_IDENTITY } from "../../src/product-identity.ts";
 import {
+  buildLocalRuntimeEnvPassthrough,
   createMemoryKvStore,
   createSafeLocalStorage,
   createSafeStaticAssets,
@@ -17,6 +18,15 @@ import {
 
 const VALID_HEX_64 = "a".repeat(64);
 const VALID_SALT = "b".repeat(64);
+
+describe("buildLocalRuntimeEnvPassthrough", () => {
+  test("carries the explicit export byte cap from the operator environment", () => {
+    expect(
+      buildLocalRuntimeEnvPassthrough({ YURUCOMMU_EXPORT_MAX_BYTES: "4096" })
+        .YURUCOMMU_EXPORT_MAX_BYTES,
+    ).toBe("4096");
+  });
+});
 
 const tempDirs: string[] = [];
 

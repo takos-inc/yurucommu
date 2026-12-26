@@ -8,6 +8,15 @@ export type SiteReadback = {
   sha256: string;
 };
 
+export function readEdgeV2ArtifactSource(
+  repo?: string,
+  descriptorCommit?: string | null,
+): {
+  sourceCommit: string;
+  descriptorCommit: string | null;
+  baseUrl: string;
+};
+
 export const EDGE_V2_HISTORICAL_MANIFEST_PINS: Readonly<
   Record<
     string,

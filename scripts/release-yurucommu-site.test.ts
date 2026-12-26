@@ -56,7 +56,7 @@ describe("small yurucommu Pages publisher", () => {
     expect(descriptorCommit).toMatch(/^[a-f0-9]{40}$/u);
     const source = readEdgeV2ArtifactSource(repo, descriptorCommit!);
     expect(source.sourceCommit).toMatch(/^[a-f0-9]{40}$/u);
-    expect(source.descriptorCommit).toBe(descriptorCommit);
+    expect(source.descriptorCommit).toBe(descriptorCommit ?? null);
     expect(source.baseUrl).toBe(
       `https://raw.githubusercontent.com/takos-inc/yurucommu/${source.sourceCommit}/deploy/takoform-edge-v2/artifacts/`,
     );
