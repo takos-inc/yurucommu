@@ -643,13 +643,202 @@ export async function createSafeLocalStorage(
 // In-memory KV adapter (implements public IKeyValueStore)
 // ---------------------------------------------------------------------------
 
-export function createMemoryKvStore(): IKeyValueStore {
-  const store = new Map<
-    string,
-    { value: string; expiration?: number; metadata?: Record<string, unknown> }
-  >();
+export const MEMORY_KV_MAX_ENTRIES = 10_000;
+export const MEMORY_KV_MAX_ENTRY_BYTES = 1024 * 1024;
+export const MEMORY_KV_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
-  const nowSeconds = () => Math.floor(Date.now() / 1000);
+type MemoryKvEntry = {
+  value: string;
+  expiration?: number;
+  metadata?: Record<string, unknown>;
+  sizeBytes: number;
+};
+
+type MemoryKvExpiry = { key: string; expiration: number };
+
+export function createMemoryKvStore(
+  clock: () => number = Date.now,
+): IKeyValueStore {
+  const store = new Map<string, MemoryKvEntry>();
+  const expiryHeap: MemoryKvExpiry[] = [];
+  const expiryIndexes = new Map<string, number>();
+  const encoder = new TextEncoder();
+  let totalBytes = 0;
+
+  const nowSeconds = () => Math.floor(clock() / 1000);
+
+  const swapExpiry = (left: number, right: number) => {
+    const leftEntry = expiryHeap[left]!;
+    const rightEntry = expiryHeap[right]!;
+    expiryHeap[left] = rightEntry;
+    expiryHeap[right] = leftEntry;
+    expiryIndexes.set(leftEntry.key, right);
+    expiryIndexes.set(rightEntry.key, left);
+  };
+
+  const siftExpiryUp = (start: number): number => {
+    let index = start;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (expiryHeap[parent]!.expiration <= expiryHeap[index]!.expiration)
+        break;
+      swapExpiry(parent, index);
+      index = parent;
+    }
+    return index;
+  };
+
+  const siftExpiryDown = (start: number): number => {
+    let index = start;
+    while (true) {
+      const left = index * 2 + 1;
+      const right = left + 1;
+      let smallest = index;
+      if (
+        left < expiryHeap.length &&
+        expiryHeap[left]!.expiration < expiryHeap[smallest]!.expiration
+      ) {
+        smallest = left;
+      }
+      if (
+        right < expiryHeap.length &&
+        expiryHeap[right]!.expiration < expiryHeap[smallest]!.expiration
+      ) {
+        smallest = right;
+      }
+      if (smallest === index) break;
+      swapExpiry(index, smallest);
+      index = smallest;
+    }
+    return index;
+  };
+
+  const removeExpiryAt = (index: number): void => {
+    const removed = expiryHeap[index];
+    if (!removed) return;
+    const last = expiryHeap.pop()!;
+    expiryIndexes.delete(removed.key);
+    if (index >= expiryHeap.length) return;
+
+    expiryHeap[index] = last;
+    expiryIndexes.set(last.key, index);
+    const moved = siftExpiryUp(index);
+    siftExpiryDown(moved);
+  };
+
+  const removeExpiry = (key: string): void => {
+    const index = expiryIndexes.get(key);
+    if (index !== undefined) removeExpiryAt(index);
+  };
+
+  const setExpiry = (key: string, expiration?: number): void => {
+    removeExpiry(key);
+    if (expiration === undefined) return;
+    const index = expiryHeap.length;
+    expiryHeap.push({ key, expiration });
+    expiryIndexes.set(key, index);
+    siftExpiryUp(index);
+  };
+
+  const deleteEntry = (key: string): void => {
+    const entry = store.get(key);
+    if (!entry) return;
+    store.delete(key);
+    removeExpiry(key);
+    totalBytes -= entry.sizeBytes;
+  };
+
+  const pruneExpired = (now: number, limit = 64): void => {
+    let removed = 0;
+    while (
+      removed < limit &&
+      expiryHeap[0] !== undefined &&
+      expiryHeap[0].expiration <= now
+    ) {
+      const expired = expiryHeap[0]!;
+      removeExpiryAt(0);
+      const entry = store.get(expired.key);
+      if (entry?.expiration !== undefined && entry.expiration <= now) {
+        store.delete(expired.key);
+        totalBytes -= entry.sizeBytes;
+      }
+      removed += 1;
+    }
+  };
+
+  const expirationFor = (
+    options: { expiration?: number; expirationTtl?: number } | undefined,
+    now: number,
+  ): number | undefined => {
+    if (options?.expiration !== undefined) {
+      if (!Number.isFinite(options.expiration) || options.expiration < 0) {
+        throw new RangeError(
+          "KV expiration must be a finite non-negative timestamp",
+        );
+      }
+      return Math.floor(options.expiration);
+    }
+    if (options?.expirationTtl !== undefined) {
+      if (
+        !Number.isFinite(options.expirationTtl) ||
+        options.expirationTtl < 0
+      ) {
+        throw new RangeError(
+          "KV expirationTtl must be a finite non-negative duration",
+        );
+      }
+      return now + Math.ceil(options.expirationTtl);
+    }
+    return undefined;
+  };
+
+  const readValue = async (
+    value: string | ArrayBuffer | ReadableStream<Uint8Array>,
+  ): Promise<string> => {
+    if (typeof value === "string") {
+      if (value.length > MEMORY_KV_MAX_ENTRY_BYTES) {
+        throw new RangeError("in-memory KV entry exceeds the value size limit");
+      }
+      const bytes = encoder.encode(value);
+      if (bytes.byteLength > MEMORY_KV_MAX_ENTRY_BYTES) {
+        throw new RangeError("in-memory KV entry exceeds the value size limit");
+      }
+      return new TextDecoder().decode(bytes);
+    }
+    if (value instanceof ArrayBuffer) {
+      if (value.byteLength > MEMORY_KV_MAX_ENTRY_BYTES) {
+        throw new RangeError("in-memory KV entry exceeds the value size limit");
+      }
+      return new TextDecoder().decode(value);
+    }
+
+    const reader = value.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteLength = 0;
+    try {
+      while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        byteLength += chunk.byteLength;
+        if (byteLength > MEMORY_KV_MAX_ENTRY_BYTES) {
+          await reader.cancel();
+          throw new RangeError(
+            "in-memory KV entry exceeds the value size limit",
+          );
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = new Uint8Array(byteLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+  };
 
   async function get(
     key: string,
@@ -667,10 +856,12 @@ export function createMemoryKvStore(): IKeyValueStore {
     key: string,
     options?: { type?: "text" | "json" | "arrayBuffer" },
   ): Promise<string | ArrayBuffer | unknown | null> {
+    const now = nowSeconds();
+    pruneExpired(now);
     const entry = store.get(key);
     if (!entry) return null;
-    if (entry.expiration && entry.expiration < nowSeconds()) {
-      store.delete(key);
+    if (entry.expiration !== undefined && entry.expiration <= now) {
+      deleteEntry(key);
       return null;
     }
     const type = options?.type ?? "text";
@@ -684,40 +875,72 @@ export function createMemoryKvStore(): IKeyValueStore {
   return {
     get,
     async put(key, value, options) {
-      let text: string;
-      if (typeof value === "string") {
-        text = value;
-      } else if (value instanceof ArrayBuffer) {
-        text = new TextDecoder().decode(value);
-      } else {
-        const bytes = await bodyToBytes(value as ReadableStream<Uint8Array>);
-        text = new TextDecoder().decode(bytes);
+      const now = nowSeconds();
+      pruneExpired(now);
+      const text = await readValue(value);
+      const expiration = expirationFor(options, now);
+      if (expiration !== undefined && expiration <= now) {
+        deleteEntry(key);
+        return;
       }
 
-      const expiration =
-        options?.expiration ??
-        (options?.expirationTtl !== undefined
-          ? nowSeconds() + options.expirationTtl
-          : undefined);
+      const metadata = options?.metadata;
+      const metadataBytes =
+        metadata === undefined
+          ? 0
+          : encoder.encode(JSON.stringify(metadata) ?? "").byteLength;
+      const sizeBytes =
+        encoder.encode(key).byteLength +
+        encoder.encode(text).byteLength +
+        metadataBytes;
+      if (sizeBytes > MEMORY_KV_MAX_ENTRY_BYTES) {
+        throw new RangeError("in-memory KV entry exceeds the value size limit");
+      }
+
+      let previous = store.get(key);
+      if (!previous && store.size >= MEMORY_KV_MAX_ENTRIES) {
+        pruneExpired(now, Number.POSITIVE_INFINITY);
+        previous = store.get(key);
+        if (!previous && store.size >= MEMORY_KV_MAX_ENTRIES) {
+          throw new RangeError("in-memory KV entry capacity reached");
+        }
+      }
+      const nextTotalBytes =
+        totalBytes - (previous?.sizeBytes ?? 0) + sizeBytes;
+      if (nextTotalBytes > MEMORY_KV_MAX_TOTAL_BYTES) {
+        pruneExpired(now, Number.POSITIVE_INFINITY);
+        previous = store.get(key);
+        if (
+          totalBytes - (previous?.sizeBytes ?? 0) + sizeBytes >
+          MEMORY_KV_MAX_TOTAL_BYTES
+        ) {
+          throw new RangeError("in-memory KV storage limit reached");
+        }
+      }
+
+      setExpiry(key, expiration);
+      totalBytes = totalBytes - (previous?.sizeBytes ?? 0) + sizeBytes;
       store.set(key, {
         value: text,
         expiration,
-        metadata: options?.metadata,
+        metadata,
+        sizeBytes,
       });
     },
     async delete(key) {
-      store.delete(key);
+      deleteEntry(key);
     },
     async list(options) {
       const now = nowSeconds();
+      pruneExpired(now);
       const matched: Array<{
         name: string;
         expiration?: number;
         metadata?: unknown;
       }> = [];
       for (const [name, entry] of store.entries()) {
-        if (entry.expiration && entry.expiration < now) {
-          store.delete(name);
+        if (entry.expiration !== undefined && entry.expiration <= now) {
+          deleteEntry(name);
           continue;
         }
         if (options?.prefix && !name.startsWith(options.prefix)) continue;

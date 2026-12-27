@@ -5,6 +5,9 @@ import path from "node:path";
 import { getDbSQLite, type Env } from "@takosjp/yurucommu-core/server";
 import { PRODUCT_WIRE_IDENTITY } from "../../src/product-identity.ts";
 import {
+  MEMORY_KV_MAX_ENTRIES,
+  MEMORY_KV_MAX_ENTRY_BYTES,
+  MEMORY_KV_MAX_TOTAL_BYTES,
   buildLocalRuntimeEnvPassthrough,
   createMemoryKvStore,
   createSafeLocalStorage,
@@ -25,6 +28,112 @@ describe("buildLocalRuntimeEnvPassthrough", () => {
       buildLocalRuntimeEnvPassthrough({ YURUCOMMU_EXPORT_MAX_BYTES: "4096" })
         .YURUCOMMU_EXPORT_MAX_BYTES,
     ).toBe("4096");
+  });
+});
+
+describe("createMemoryKvStore", () => {
+  test("preserves ordinary text, JSON, arrayBuffer, metadata, and TTL use", async () => {
+    let now = 1_800_000_000_000;
+    const kv = createMemoryKvStore(() => now);
+    await kv.put("text", "value", { expirationTtl: 60 });
+    await kv.put("json", JSON.stringify({ ok: true }), {
+      expiration: Math.floor(now / 1000) + 120,
+      metadata: { kind: "test" },
+    });
+    await kv.put("buffer", new TextEncoder().encode("bytes").buffer);
+
+    expect(await kv.get("text")).toBe("value");
+    expect(await kv.get<{ ok: boolean }>("json", { type: "json" })).toEqual({
+      ok: true,
+    });
+    const buffer = await kv.get("buffer", { type: "arrayBuffer" });
+    if (!buffer) throw new Error("missing in-memory KV arrayBuffer value");
+    expect(new TextDecoder().decode(buffer)).toBe("bytes");
+    const listed = await kv.list({ prefix: "json" });
+    expect(listed.keys).toEqual([
+      {
+        name: "json",
+        expiration: Math.floor(now / 1000) + 120,
+        metadata: { kind: "test" },
+      },
+    ]);
+
+    now += 61_000;
+    expect(await kv.get("text")).toBeNull();
+    expect(await kv.get<{ ok: boolean }>("json", { type: "json" })).toEqual({
+      ok: true,
+    });
+    await kv.delete("json");
+    expect(await kv.get("json")).toBeNull();
+  });
+
+  test("reclaims expired keys during writes even when callers never read or list them", async () => {
+    let now = 1_800_000_000_000;
+    const kv = createMemoryKvStore(() => now);
+    for (let index = 0; index < MEMORY_KV_MAX_ENTRIES; index += 1) {
+      await kv.put(`expired-${index}`, "x", { expirationTtl: 1 });
+    }
+
+    now += 1_000;
+    for (let index = 0; index < 160; index += 1) {
+      await kv.put(`live-${index}`, "ok", { expirationTtl: 60 });
+    }
+
+    expect(await kv.get("expired-0")).toBeNull();
+    expect(await kv.get("expired-9999")).toBeNull();
+    const live = await kv.list({ prefix: "live-", limit: 200 });
+    expect(live.keys).toHaveLength(160);
+    expect(live.list_complete).toBe(true);
+  });
+
+  test("updates and deletes keep the expiration index consistent", async () => {
+    let now = 1_800_000_000_000;
+    const kv = createMemoryKvStore(() => now);
+    await kv.put("renewed", "old", { expirationTtl: 2 });
+    await kv.put("deleted", "value", { expirationTtl: 20 });
+    await kv.put("renewed", "fresh", { expirationTtl: 10 });
+    await kv.delete("deleted");
+
+    now += 3_000;
+    expect(await kv.get("renewed")).toBe("fresh");
+    expect(await kv.get("deleted")).toBeNull();
+
+    now += 7_000;
+    expect(await kv.get("renewed")).toBeNull();
+  });
+
+  test("keeps a hard entry and byte limit without evicting live entries", async () => {
+    const kv = createMemoryKvStore();
+    for (let index = 0; index < MEMORY_KV_MAX_ENTRIES; index += 1) {
+      await kv.put(`live-${index}`, "value");
+    }
+    await expect(kv.put("overflow", "value")).rejects.toThrow(
+      "in-memory KV entry capacity reached",
+    );
+    expect(await kv.get("live-0")).toBe("value");
+
+    const overEntryLimit = createMemoryKvStore();
+    await expect(
+      overEntryLimit.put("large", "x".repeat(MEMORY_KV_MAX_ENTRY_BYTES + 1)),
+    ).rejects.toThrow("in-memory KV entry exceeds the value size limit");
+    expect(await overEntryLimit.get("large")).toBeNull();
+
+    const overTotalLimit = createMemoryKvStore();
+    const chunk = "x".repeat(800_000);
+    let stored = 0;
+    for (let index = 0; index < 32; index += 1) {
+      try {
+        await overTotalLimit.put(`chunk-${index}`, chunk);
+        stored += 1;
+      } catch {
+        break;
+      }
+    }
+    expect(stored).toBeGreaterThan(0);
+    expect(stored * 800_000).toBeLessThanOrEqual(MEMORY_KV_MAX_TOTAL_BYTES);
+    expect(stored * 800_000 + 800_000).toBeGreaterThan(
+      MEMORY_KV_MAX_TOTAL_BYTES,
+    );
   });
 });
 
