@@ -685,6 +685,8 @@ const translations = {
       "ログイン方法を読み込めませんでした。再試行してください。",
     "auth.oauthLoginFailed":
       "外部アカウントでのログインに失敗しました。もう一度お試しください。",
+    "auth.oidcIssuerUnavailable":
+      "ログイン先の確認が必要です。アプリの管理者に連絡してください。",
     "auth.logoutFailed": "ログアウトに失敗しました",
     "auth.logoutUnknown":
       "ログアウトできたか確認できません。もう一度お試しください。",
@@ -1534,6 +1536,8 @@ const translations = {
     "auth.methodsLoadFailed": "Could not load sign-in methods. Please retry.",
     "auth.oauthLoginFailed":
       "External account sign-in failed. Please try again.",
+    "auth.oidcIssuerUnavailable":
+      "The sign-in provider for this app needs to be verified. Contact the app owner.",
     "auth.logoutFailed": "Failed to log out",
     "auth.logoutUnknown": "Sign-out could not be confirmed. Please try again.",
     "auth.networkError": "Network error",

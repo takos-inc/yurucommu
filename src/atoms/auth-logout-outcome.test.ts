@@ -45,6 +45,7 @@ const {
   selectInstanceAtom,
   selectedInstanceIdAtom,
 } = await import("./auth.ts");
+const { languageAtom } = await import("../i18n/state.ts");
 const { inhabitedScopeAtom, PERSONAL_SCOPE } = await import("./scope.ts");
 
 const owner: Actor = {
@@ -118,42 +119,68 @@ afterAll(() => {
   }
 });
 
-test("a callback failure keeps the next sign-in manual even in a fresh tab", async () => {
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const replacements: string[] = [];
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      location: {
-        pathname: "/",
-        search: "?error=temporarily_unavailable&keep=1",
-        hash: "#section",
-      },
-      history: {
-        replaceState: (_state: unknown, _unused: string, path: string) =>
-          replacements.push(path),
-      },
-    },
-  });
-  try {
-    const counts = installFetch(
-      async () => {
-        throw new Error("unexpected logout");
-      },
-      async () => new Response(null, { status: 401 }),
+test.each([
+  [
+    "temporarily_unavailable",
+    "en",
+    "External account sign-in failed. Please try again.",
+  ],
+  [
+    "oidc_issuer_unavailable",
+    "ja",
+    "ログイン先の確認が必要です。アプリの管理者に連絡してください。",
+  ],
+  [
+    "oidc_issuer_unavailable",
+    "en",
+    "The sign-in provider for this app needs to be verified. Contact the app owner.",
+  ],
+] as const)(
+  "a %s callback keeps the next sign-in manual in %s",
+  async (code, language, message) => {
+    const previousWindow = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
     );
-    const store = createStore();
-    await store.set(checkAuthAtom);
-    expect(store.get(loginErrorAtom)).toBeTruthy();
-    expect(replacements).toEqual(["/?keep=1#section"]);
-    expect(claimTakosumiOidcAutoStart()).toBe(false);
-    expect(counts).toEqual({ auth: 1, logout: 0 });
-  } finally {
-    if (previousWindow)
-      Object.defineProperty(globalThis, "window", previousWindow);
-    else Reflect.deleteProperty(globalThis, "window");
-  }
-});
+    const replacements: string[] = [];
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        location: {
+          pathname: "/",
+          search: `?error=${code}&error_description=untrusted&keep=1`,
+          hash: "#section",
+        },
+        history: {
+          state: { screen: "app" },
+          replaceState: (state: unknown, _unused: string, path: string) => {
+            expect(state).toEqual({ screen: "app" });
+            replacements.push(path);
+          },
+        },
+      },
+    });
+    try {
+      const counts = installFetch(
+        async () => {
+          throw new Error("unexpected logout");
+        },
+        async () => new Response(null, { status: 401 }),
+      );
+      const store = createStore();
+      store.set(languageAtom, language);
+      await store.set(checkAuthAtom);
+      expect(store.get(loginErrorAtom)).toBe(message);
+      expect(replacements).toEqual(["/?keep=1#section"]);
+      expect(claimTakosumiOidcAutoStart()).toBe(false);
+      expect(counts).toEqual({ auth: 1, logout: 0 });
+    } finally {
+      if (previousWindow)
+        Object.defineProperty(globalThis, "window", previousWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
+  },
+);
 
 test("failed logout retains only an observed current principal and permits explicit retry", async () => {
   const store = freshStore();

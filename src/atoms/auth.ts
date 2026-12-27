@@ -119,14 +119,25 @@ export const checkAuthAtom = atom(null, async (get, set) => {
     const params = new URLSearchParams(window.location.search);
     if (params.has("error")) {
       suppressTakosumiOidcAutoStart();
-      set(loginErrorAtom, get(tAtom)("auth.oauthLoginFailed"));
+      const message =
+        params.get("error") === "oidc_issuer_unavailable"
+          ? "auth.oidcIssuerUnavailable"
+          : "auth.oauthLoginFailed";
+      set(loginErrorAtom, get(tAtom)(message));
       params.delete("error");
+      params.delete("error_description");
       const qs = params.toString();
-      window.history.replaceState(
-        {},
-        "",
-        window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash,
-      );
+      try {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          window.location.pathname +
+            (qs ? `?${qs}` : "") +
+            window.location.hash,
+        );
+      } catch {
+        // Sandboxed clients can still check their session and sign in manually.
+      }
     }
   }
   try {
