@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 2.5.6 - Release candidate
+
+- Verify the video processing files when loading them for the first time.
+- Limit retained Docker KV data and reject malformed static asset paths.
+- Direct users to the app owner if their sign-in provider needs verification.
+  An ordinary login failure still offers a manual retry.
 - Prepare the next Worker release from the published Core/API `4.3.0` pair,
   with a verified data-preserving update from the immutable `v2.2.0` Worker.
 - The published `4.3.0` pair does not include Core main's later D1 `IN`-query

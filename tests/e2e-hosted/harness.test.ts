@@ -35,6 +35,8 @@ import { runLifecycle } from "./lifecycle.ts";
 import { HttpV2Port, type HostedArtifactBytePort } from "./v2-port.ts";
 
 const runId = "staging-yuru-123456789abc";
+// Two manifests, one Worker and all SQL files from the locked Core release.
+const expectedArtifactCount = 2 + 1 + 40;
 const target: Target = {
   hostOrigin: "https://host-staging.unit.takos.jp",
   space: "org_test_staging",
@@ -797,7 +799,7 @@ describe("selected shared-origin reservation through existing owning HTTP shape"
           sharedOrigin: { kind: "form-v2@1" },
           artifactBytes: {
             async readArtifacts(required) {
-              expect(required).toHaveLength(38);
+              expect(required).toHaveLength(expectedArtifactCount);
               return input.artifactBytes;
             },
           },
@@ -1246,10 +1248,10 @@ async function receiptFixture() {
   };
 }
 describe("held artifact byte transport retains complete verification", () => {
-  test("consumes all 38 ordered actual bytes before the ordinary HTTP graph without artifact GETs", async () => {
+  test("consumes the complete ordered set of artifact bytes before the ordinary HTTP graph without artifact GETs", async () => {
     const input = await receiptFixture();
     const fixture = await loadFixture(input.path);
-    expect(fixture.files).toHaveLength(38);
+    expect(fixture.files).toHaveLength(expectedArtifactCount);
     const host = await localHost();
     let reads = 0;
     const artifactBytes: HostedArtifactBytePort = {
@@ -1320,7 +1322,7 @@ describe("held artifact byte transport retains complete verification", () => {
       ...bytes.slice(1),
     ],
     sparse: (bytes: Uint8Array[]) => new Array(bytes.length),
-    "non-array": () => ({ length: 38 }),
+    "non-array": () => ({ length: expectedArtifactCount }),
     oversize: (bytes: Uint8Array[]) => [
       new Uint8Array(16_777_217),
       ...bytes.slice(1),
@@ -1459,7 +1461,7 @@ describe("held artifact byte transport retains complete verification", () => {
             artifactBytes: {
               async readArtifacts(required) {
                 reads++;
-                expect(required).toHaveLength(38);
+                expect(required).toHaveLength(expectedArtifactCount);
                 return [];
               },
             },

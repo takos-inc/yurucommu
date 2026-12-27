@@ -15,6 +15,7 @@ import {
   assertDomainChangeset,
   assertDomainInventoryPage,
   assertEmptyOwnerTables,
+  assertIntegrationWorkerSchemaCompatibility,
   assertPinnedRootDefaults,
   assertStateAddresses,
   assertTestOwnerBindings,
@@ -87,6 +88,15 @@ test("only the explicit integration phase syntax is accepted", () => {
     ["--environment=integration", "--phase=resources", "--auto-approve"],
   ])
     expect(() => parseIntegrationArgs(args)).toThrow();
+});
+
+test("historical or unpublished Worker identities cannot run the Core/API 4.3.0 schema", () => {
+  expect(() => assertIntegrationWorkerSchemaCompatibility("v2.4.1")).toThrow(
+    "not qualified for Core/API 4.3.0 schema",
+  );
+  expect(() => assertIntegrationWorkerSchemaCompatibility("v2.5.6")).toThrow(
+    "not qualified for Core/API 4.3.0 schema",
+  );
 });
 
 test("test-owner auth refuses malformed hash or occupied Core owner tables before any write", async () => {

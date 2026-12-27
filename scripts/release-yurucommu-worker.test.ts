@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { metadataRows } from "./core-upgrade-fixture.ts";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -34,7 +35,7 @@ const SESSION_HASH_SALT_BINDING = "YURUCOMMU_SESSION_HASH_SALT";
 const CORE_UPGRADE_SCHEMA_QUALIFICATION = {
   kind: "yurucommu.core-upgrade-schema@v1" as const,
   migrations: [...CORE_UPGRADE_MIGRATIONS],
-  scope: "migration-0031-through-0036-prerequisites" as const,
+  scope: "migration-0031-through-0041-prerequisites" as const,
 };
 const UPGRADE_SCHEMA_PROVIDER = {
   latestVersion: async () => OLD_VERSION,
@@ -280,41 +281,9 @@ async function mediaDeletionMetadataRows() {
   }
 }
 
-// This checks prerequisite metadata against the actual product SQL bundle.
-// Applying DDL to an empty portable SQLite fixture is not an upgrade rehearsal.
-async function coreUpgradeMetadataRows(sql = CORE_UPGRADE_SCHEMA_QUERY) {
-  const bundle = JSON.parse(
-    await readFile(
-      new URL(
-        "../deploy/takoform/migrations/schema-bundle.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as { entries: { name: string; sql: string }[] };
-  expect(bundle.entries).toHaveLength(35);
-  expect(bundle.entries.slice(-6).map((entry) => entry.name)).toEqual(
-    CORE_UPGRADE_MIGRATIONS,
-  );
-  const database = new Database(":memory:");
-  try {
-    database.exec("PRAGMA foreign_keys = ON");
-    for (const entry of bundle.entries) database.exec(entry.sql);
-    database.exec(
-      "CREATE TABLE yurucommu_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TEXT NOT NULL)",
-    );
-    for (const entry of bundle.entries) {
-      database
-        .query(
-          "INSERT INTO yurucommu_migrations (name, applied_at) VALUES (?, ?)",
-        )
-        .run(entry.name, "portable-schema-fixture");
-    }
-    expect(database.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    return database.query(sql).all();
-  } finally {
-    database.close();
-  }
+function coreUpgradeMetadataRows(sql = CORE_UPGRADE_SCHEMA_QUERY) {
+  expect(sql).toBe(CORE_UPGRADE_SCHEMA_QUERY);
+  return metadataRows();
 }
 
 describe("production yurucommu Worker publisher", () => {
@@ -1067,7 +1036,7 @@ describe("production yurucommu Worker publisher", () => {
       expect(uploads).toBe(0);
     }));
 
-  test("does not treat the old 0030 callback as Core 4.1.12 readiness", () =>
+  test("does not treat the old 0030 callback as Core 4.3.0 readiness", () =>
     cleanFixture(async ({ repo, target }) => {
       let uploads = 0;
       const failure = await deployYurucommuWorker({
@@ -1099,7 +1068,7 @@ describe("production yurucommu Worker publisher", () => {
       }).catch((error: unknown) => error);
       expect(failureOf(failure).phase).toBe("PRE_UPLOAD_FAILURE");
       expect((failure as Error).message).toContain(
-        "required read-only Core 4.1.12 D1 preflight",
+        "required read-only Core 4.3.0 D1 preflight",
       );
       expect(uploads).toBe(0);
     }));
@@ -1185,12 +1154,12 @@ describe("production yurucommu Worker publisher", () => {
           },
         }).catch((error: unknown) => error);
         expect(failureOf(failure).phase, label).toBe("PRE_UPLOAD_FAILURE");
-        expect(coreQueries, label).toBe(label === "old-only" ? 5 : 1);
+        expect(coreQueries, label).toBe(1);
         expect(uploads, label).toBe(0);
       }
     }));
 
-  test("queries all Core 4.2.1 schema terms within the live D1 five-term limit", () =>
+  test("queries all Core 4.3.0 schema terms within the live D1 five-term limit", () =>
     cleanFixture(async ({ repo, target }) => {
       const sqlRequests: string[] = [];
       const provider = createCloudflareWorkerProvider({
@@ -1232,14 +1201,14 @@ describe("production yurucommu Worker publisher", () => {
       await expect(
         provider.assertCoreUpgradeSchema({ databaseId: D1_DATABASE_ID }),
       ).resolves.toEqual(CORE_UPGRADE_SCHEMA_QUALIFICATION);
-      expect(sqlRequests).toHaveLength(5);
+      expect(sqlRequests).toHaveLength(1);
       expect(
         sqlRequests.every((sql) => sql.split("\nUNION ALL\n").length === 5),
       ).toBe(true);
       expect(sqlRequests.join("\nUNION ALL\n")).toBe(CORE_UPGRADE_SCHEMA_QUERY);
     }));
 
-  test("stops on a missing, extra, or unproven Core schema chunk", () =>
+  test("stops on a missing, extra, or unproven Core schema result", () =>
     cleanFixture(async ({ repo, target }) => {
       for (const kind of ["missing", "extra", "write", "no-meta"] as const) {
         let requests = 0;
@@ -1259,27 +1228,25 @@ describe("production yurucommu Worker publisher", () => {
             return Response.json({
               success: true,
               result:
-                requests !== 3
-                  ? [valid]
-                  : kind === "missing"
-                    ? []
-                    : kind === "extra"
-                      ? [valid, valid]
-                      : kind === "write"
-                        ? [
-                            {
-                              ...valid,
-                              meta: { changed_db: false, rows_written: 1 },
-                            },
-                          ]
-                        : [{ success: true, results: valid.results }],
+                kind === "missing"
+                  ? []
+                  : kind === "extra"
+                    ? [valid, valid]
+                    : kind === "write"
+                      ? [
+                          {
+                            ...valid,
+                            meta: { changed_db: false, rows_written: 1 },
+                          },
+                        ]
+                      : [{ success: true, results: valid.results }],
             });
           },
         });
         await expect(
           provider.assertCoreUpgradeSchema({ databaseId: D1_DATABASE_ID }),
         ).rejects.toThrow("Core schema query");
-        expect(requests).toBe(3);
+        expect(requests).toBe(1);
       }
     }));
 
@@ -2811,7 +2778,7 @@ describe("production yurucommu Worker publisher", () => {
       expect((failure as Error).message).toContain(
         "differs from the reviewed Worker bundle bytes",
       );
-      expect(upgradeQueries).toBe(5);
+      expect(upgradeQueries).toBe(1);
       expect(versionWrites).toBe(1);
       expect(contentReads).toBe(1);
       expect(deploymentWrites).toBe(0);

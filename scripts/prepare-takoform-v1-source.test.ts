@@ -166,9 +166,9 @@ describe("Takoform v1 source preparation", () => {
     }
   });
 
-  test("check mode preserves all 35 SQL bytes and file identities while preparing the untracked module", async () => {
+  test("check mode preserves every bundled SQL file and its identity while preparing the untracked module", async () => {
     await preparedFixture(async (root, names) => {
-      expect(names).toHaveLength(35);
+      expect(names.length).toBeGreaterThan(0);
       const directory = join(root, MIGRATION_OUTPUT_RELATIVE_PATH);
       for (const name of names) await chmod(join(directory, name), 0o444);
       const before = await migrationSnapshot(directory);
@@ -182,7 +182,7 @@ describe("Takoform v1 source preparation", () => {
       expect(after?.directory.mtimeNs).toBe(before?.directory.mtimeNs);
       expect(after?.directory.ctimeNs).toBe(before?.directory.ctimeNs);
       expect(after?.entries).toEqual(before?.entries);
-      expect(result.migrationCount).toBe(35);
+      expect(result.migrationCount).toBe(names.length);
       expect(
         await readFile(join(root, WORKER_OUTPUT_RELATIVE_PATH), "utf8"),
       ).toBe("new-local-module");

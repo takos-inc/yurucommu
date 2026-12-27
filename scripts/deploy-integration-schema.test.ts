@@ -363,7 +363,7 @@ function fixture(
     })();
     if (
       options.remove0034TriggerAfterRecovery &&
-      statements.at(-1)?.includes("0036_notification_push_actor_fk_repair.sql")
+      statements.at(-1)?.includes(names.at(-1)!)
     ) {
       db.exec("DROP TRIGGER media_staged_process_input");
     }
@@ -412,10 +412,10 @@ function args(
   };
 }
 
-test("pins the installed Core runner, all 35 SQL digests, and matching schema bundle", async () => {
+test("pins the installed Core runner, all 40 SQL digests, and matching schema bundle", async () => {
   const inputs = await integrationSchemaTestSupport.verifyCoreInputs(repo);
-  expect(names).toHaveLength(35);
-  expect(names.at(-1)).toBe("0036_notification_push_actor_fk_repair.sql");
+  expect(names).toHaveLength(40);
+  expect(names.at(-1)).toBe("0041_call_sessions_actor_scope.sql");
   expect(inputs.applyMigrations).toBeFunction();
 });
 
@@ -542,7 +542,7 @@ test("empty-schema guard admits reserved-only D1 state and refuses foreign objec
   await muted(async () => {
     await applyFreshIntegrationSchema(args(accepted.fetchImpl));
   });
-  expect(accepted.migrationScripts).toBe(35);
+  expect(accepted.migrationScripts).toBe(40);
 
   const rejected = fixture({
     initialSql: `${reservedSql}; CREATE TABLE _cf_lookalike (id TEXT); CREATE VIEW app_view AS SELECT 1;`,
@@ -554,22 +554,22 @@ test("empty-schema guard admits reserved-only D1 state and refuses foreign objec
   expect(rejected.calls.some(isWriteCall)).toBe(false);
 });
 
-test("REST batch fixture applies all 35 immutable migrations and nested triggers with each exact ledger prefix", async () => {
+test("REST batch fixture applies all 40 immutable migrations and nested triggers with each exact ledger prefix", async () => {
   const f = fixture();
   await muted(async () => {
     const result = await applyFreshIntegrationSchema(args(f.fetchImpl));
     expect(result).toMatchObject({
       status: "APPLIED",
       databaseId,
-      coreVersion: "4.2.1",
-      migrationCount: 35,
+      coreVersion: "4.3.0",
+      migrationCount: 40,
       mapSha256: integrationSchemaTestSupport.migrationMapSha256,
     });
   });
   expect(f.ledger).toEqual([...names]);
-  expect(f.migrationScripts).toBe(35);
+  expect(f.migrationScripts).toBe(40);
   const writes = f.calls.filter(isWriteCall);
-  expect(writes).toHaveLength(37); // atomicity probe, ledger init, 35 scripts
+  expect(writes).toHaveLength(42); // atomicity probe, ledger init, 40 scripts
   const probe = writeStatements(writes[0]);
   expect(Array.isArray(writes[0].body.batch)).toBe(true);
   expect(probe).toHaveLength(7);
@@ -651,7 +651,7 @@ test("REST batch fixture applies all 35 immutable migrations and nested triggers
     (call) =>
       call.body?.sql === "SELECT name FROM yurucommu_migrations ORDER BY id",
   );
-  expect(prefixReads).toHaveLength(36);
+  expect(prefixReads).toHaveLength(41);
   const triggers = f.db
     .query("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
     .all() as Array<{ name: string; sql: string }>;
@@ -784,7 +784,7 @@ test("0034 REST batch preserves Wrangler statement order, compound CASE trigger 
   });
 });
 
-test("prefix32 recovery skips the exact first 32 and writes only the final three batches with each ledger readback", async () => {
+test("prefix32 recovery skips the exact first 32 and writes only the final eight batches with each ledger readback", async () => {
   const f = fixture({ prefix32: true });
   const prefix32SchemaObjectCount = f.db
     .query<{ count: number }, []>(
@@ -806,15 +806,15 @@ test("prefix32 recovery skips the exact first 32 and writes only the final three
     status: "APPLIED",
     phase: "recover-prefix32",
     databaseId,
-    coreVersion: "4.2.1",
+    coreVersion: "4.3.0",
     prefixLength: 32,
-    migrationCount: 35,
+    migrationCount: 40,
     applied: names.slice(32),
     skipped: names.slice(0, 32),
     mapSha256: integrationSchemaTestSupport.migrationMapSha256,
   });
   const writes = f.calls.filter(isWriteCall);
-  expect(writes).toHaveLength(3);
+  expect(writes).toHaveLength(8);
   expect(writes.every((call) => Array.isArray(call.body?.batch))).toBe(true);
   expect(
     writes.map(
@@ -832,9 +832,9 @@ test("prefix32 recovery skips the exact first 32 and writes only the final three
         !/^PRAGMA\b/i.test(call.body.sql),
     ),
   ).toBe(false);
-  expect(f.migrationScripts).toBe(3);
+  expect(f.migrationScripts).toBe(8);
   expect(f.ledger).toEqual([...names]);
-  expect(f.ledger).toHaveLength(35);
+  expect(f.ledger).toHaveLength(40);
   expect(
     f.db
       .query<{ count: number }, []>(
@@ -859,7 +859,7 @@ test("prefix32 recovery skips the exact first 32 and writes only the final three
         call.body?.sql ===
         "SELECT id, name FROM yurucommu_migrations ORDER BY id",
     ),
-  ).toHaveLength(6); // preflight, runner start, 33/34/35, final readback
+  ).toHaveLength(11); // preflight, runner start, eight suffix readbacks, final readback
   expect(f.db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
@@ -946,8 +946,8 @@ test("prefix32 recovery refuses final readback missing a 0034 trigger", async ()
   await expect(
     recoverPrefix32IntegrationSchema(args(f.fetchImpl)),
   ).rejects.toMatchObject({ phase: "POST_SCHEMA_INDETERMINATE" });
-  expect(f.migrationScripts).toBe(3);
-  expect(f.calls.filter(isWriteCall)).toHaveLength(3);
+  expect(f.migrationScripts).toBe(8);
+  expect(f.calls.filter(isWriteCall)).toHaveLength(8);
 });
 
 async function muted<T>(action: () => Promise<T>): Promise<T> {

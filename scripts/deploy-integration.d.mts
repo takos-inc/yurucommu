@@ -11,6 +11,9 @@ export interface IntegrationTarget {
 }
 
 export function parseIntegrationArgs(args: string[]): string;
+export function assertIntegrationWorkerSchemaCompatibility(
+  releaseTag: string,
+): void;
 export function loadIntegrationTarget(path?: string): IntegrationTarget;
 export function assertPinnedRootDefaults(
   source: string,

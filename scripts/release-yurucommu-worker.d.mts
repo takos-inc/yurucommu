@@ -93,7 +93,7 @@ export type WorkerProvider = {
   assertCoreUpgradeSchema(input: { databaseId: string }): Promise<{
     kind: "yurucommu.core-upgrade-schema@v1";
     migrations: string[];
-    scope: "migration-0031-through-0036-prerequisites";
+    scope: "migration-0031-through-0041-prerequisites";
   }>;
   upload(input: {
     repo?: string;

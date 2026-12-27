@@ -10,8 +10,8 @@ export type FreshIntegrationSchemaOptions = {
 export type FreshIntegrationSchemaResult = {
   status: "APPLIED";
   databaseId: string;
-  coreVersion: "4.2.1";
-  migrationCount: 35;
+  coreVersion: "4.3.0";
+  migrationCount: 40;
   migrations: string[];
   mapSha256: string;
 };
@@ -20,9 +20,9 @@ export type Prefix32RecoveryResult = {
   status: "APPLIED";
   phase: "recover-prefix32";
   databaseId: string;
-  coreVersion: "4.2.1";
+  coreVersion: "4.3.0";
   prefixLength: 32;
-  migrationCount: 35;
+  migrationCount: 40;
   applied: string[];
   skipped: string[];
   mapSha256: string;
@@ -35,6 +35,14 @@ export declare function applyFreshIntegrationSchema(
 export declare function recoverPrefix32IntegrationSchema(
   options: FreshIntegrationSchemaOptions,
 ): Promise<Prefix32RecoveryResult>;
+
+export declare function verifyCoreInputs(repo: string): Promise<{
+  migrationsDir: string;
+  applyMigrations: (options: unknown) => Promise<{
+    applied: string[];
+    skipped: string[];
+  }>;
+}>;
 
 export declare const integrationSchemaTestSupport: Readonly<{
   migrationNames: readonly string[];

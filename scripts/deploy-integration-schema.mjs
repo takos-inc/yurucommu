@@ -20,7 +20,7 @@ import { unstable_splitSqlQuery } from "wrangler";
 const API = "https://api.cloudflare.com/client/v4";
 const DATABASE_NAME = "yurucommu-ga-20261012-0938-db";
 const WORKER_NAME = "yurucommu-ga-20261012-0938";
-const CORE_VERSION = "4.2.1";
+const CORE_VERSION = "4.3.0";
 const PREFIX32_LENGTH = 32;
 const MAX_SCHEMA_OBJECTS = 600;
 const MAX_COUNTED_TABLES = 240;
@@ -44,7 +44,7 @@ const LEDGER_INIT_SQL = `CREATE TABLE IF NOT EXISTS ${LEDGER} (
         applied_at TEXT NOT NULL
       )`;
 
-// This map pins the SQL bytes admitted by the published Core 4.2.1 package.
+// This map pins the SQL bytes admitted by the published Core 4.3.0 package.
 const MIGRATIONS = Object.freeze({
   "0001_init.sql":
     "5f79b32320d842914891f21b0589a3e4e88fe3286a252ce541f2535680641651",
@@ -116,10 +116,20 @@ const MIGRATIONS = Object.freeze({
     "6a817184d23485cb9521cce3b089e9ad5fe56d634287dab7b9deb49e8de1ce02",
   "0036_notification_push_actor_fk_repair.sql":
     "42d29c6367e7e8aaaf363d344284b6bd7c701dc6341bd47a98f36b634bc8025b",
+  "0037_talk_observed_read.sql":
+    "d74c2cb06156502357a2b2fda147a21f37e7552758c5c64602f5f6a00a3e75b5",
+  "0038_inbound_object_deletions.sql":
+    "59352424792fe734f964cef00134a8a76606e4fb826979623c0907318eb4fb9d",
+  "0039_inbound_note_update_order.sql":
+    "e540337195fc2e5237f2a35a66fb915a3c647728182ff8b7f696c94d7d4284fb",
+  "0040_delivery_endpoint_recovery.sql":
+    "a751c30d8f40727d165fb22fe333f8d1410b9f6a0ab277423ad4a03ea98b38a8",
+  "0041_call_sessions_actor_scope.sql":
+    "b82ef7830955e1c8d7ca120d0d676fa4d3dc34c31dd18d9c9e5eecb5ebb28c48",
 });
 const MIGRATION_NAMES = Object.freeze(Object.keys(MIGRATIONS).sort());
 const MIGRATION_MAP_SHA256 =
-  "ac5d5c0da5ba84d94339f45fc5d1a61103ac65d36add75d9703c2201386b1b50";
+  "7e14a474c31541b320ab8c68fb07bcde24c54013b2063b40ac8792bd5fca242f";
 const PINNED_0034_MIGRATION = "0034_staged_media_retention.sql";
 const PINNED_0034_SQL_SHA256 =
   "7acfe6567af5c4d569f3e523167a29f44370b9c0b207bc2365d4b49849c53d61";
@@ -791,14 +801,30 @@ function buildAtomicityProbeBatch() {
   return statements.map((statement) => ({ sql: statement }));
 }
 
-async function verifyCoreInputs(repo) {
+export async function verifyCoreInputs(repo) {
   const coreDir = join(repo, "node_modules/@takosjp/yurucommu-core");
   const corePackage = JSON.parse(
     await readFile(join(coreDir, "package.json"), "utf8"),
   );
+  const apiPackage = JSON.parse(
+    await readFile(
+      join(repo, "node_modules/@takosjp/yurucommu-api/package.json"),
+      "utf8",
+    ),
+  );
   insist(
-    corePackage.version === CORE_VERSION,
-    "installed Core version is not the qualified 4.2.1 release",
+    corePackage.version === CORE_VERSION && apiPackage.version === CORE_VERSION,
+    "installed Core/API versions are not the qualified 4.3.0 release",
+  );
+  const { lockedPackageVersion } = await import(
+    pathToFileURL(join(repo, "scripts/check-core-release.mjs")).href
+  );
+  insist(
+    lockedPackageVersion(
+      await readFile(join(repo, "bun.lock"), "utf8"),
+      "@takosjp/yurucommu-api",
+    ) === CORE_VERSION,
+    "locked API version is not the qualified 4.3.0 release",
   );
   const migrationsDir = join(coreDir, "migrations");
   const names = (await readdir(migrationsDir, { withFileTypes: true }))
@@ -807,7 +833,7 @@ async function verifyCoreInputs(repo) {
     .sort();
   insist(
     JSON.stringify(names) === JSON.stringify(MIGRATION_NAMES),
-    "Core migration file set differs from the qualified 35-file map",
+    "Core migration file set differs from the qualified 40-file map",
   );
   for (const name of MIGRATION_NAMES) {
     insist(
@@ -833,7 +859,7 @@ async function verifyCoreInputs(repo) {
       bundle.engine === "sqlite" &&
       Array.isArray(bundle.entries) &&
       bundle.entries.length === MIGRATION_NAMES.length,
-    "repository schema bundle is not the exact 35-migration shape",
+    "repository schema bundle is not the exact 40-migration shape",
   );
   // The portable bundle owns one deliberate D1-safe 0003 override. Validate
   // that bundle through its owning generator; the fresh native D1 lane below
@@ -1056,7 +1082,7 @@ async function buildCoreReference(inputs, prefixLength) {
         prefixLength === MIGRATION_NAMES.length &&
         applied >= PREFIX32_LENGTH
       ) {
-        // Final-three reference objects must match the admitted REST wire
+        // Suffix reference objects must match the admitted REST wire
         // projection. Prefix-32 remains the unmodified Core SQL reference.
         const batch = buildMigrationBatch(script, execution.migration);
         db.transaction(() => {
@@ -1317,14 +1343,14 @@ async function assertFinalReadback(context, result) {
       JSON.stringify(result.applied) === JSON.stringify(MIGRATION_NAMES) &&
       Array.isArray(result.skipped) &&
       result.skipped.length === 0,
-    "Core runner did not apply the exact 35 migrations to the fresh database",
+    "Core runner did not apply the exact 40 migrations to the fresh database",
   );
   const ledger = await query(context, `SELECT name FROM ${LEDGER} ORDER BY id`);
   insist(
     Array.isArray(ledger) &&
       JSON.stringify(ledger.map((row) => row?.name)) ===
         JSON.stringify(MIGRATION_NAMES),
-    "fresh D1 ledger readback differs from the exact 35 migration map",
+    "fresh D1 ledger readback differs from the exact 40 migration map",
   );
   const tables = await query(
     context,
@@ -1366,7 +1392,7 @@ async function assertRecoveryFinalReadback(context, result, reference) {
       JSON.stringify(result.applied) === JSON.stringify(expectedApplied) &&
       Array.isArray(result?.skipped) &&
       JSON.stringify(result.skipped) === JSON.stringify(expectedSkipped),
-    "Core runner did not skip the exact prefix and apply only the final three migrations",
+    "Core runner did not skip the exact prefix and apply only the final eight migrations",
   );
   await readRemoteCoreSnapshot(context, reference);
 }
@@ -1437,7 +1463,7 @@ export async function recoverPrefix32IntegrationSchema({
       const expectedName = MIGRATION_NAMES[PREFIX32_LENGTH + migrationsApplied];
       insist(
         expectedName && execution.migration === expectedName,
-        "Core runner migration order differs from the exact final-three suffix",
+        "Core runner migration order differs from the exact final-eight suffix",
       );
       const migrationSql = await readFile(
         join(inputs.migrationsDir, execution.migration),
@@ -1492,7 +1518,7 @@ export async function recoverPrefix32IntegrationSchema({
   }
 }
 
-/** Apply the exact published Core 4.2.1 migration set to the isolated new D1. */
+/** Apply the exact published Core 4.3.0 migration set to the isolated new D1. */
 export async function applyFreshIntegrationSchema({
   accountId,
   databaseId,

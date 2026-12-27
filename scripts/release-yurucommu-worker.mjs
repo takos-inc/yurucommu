@@ -38,37 +38,10 @@ const VERSION_CONTENT_TIMEOUT_MS = 15_000;
 const VERSION_CONTENT_OVERHEAD = 64 * 1024;
 const DOMAIN_PAGE_SIZE = 100;
 const MAX_DOMAIN_PAGES = 8;
-const CORE_SCHEMA_TERM_SEPARATOR = "\nUNION ALL\n";
-const CORE_SCHEMA_TERM_COUNT = 25;
-const CORE_SCHEMA_TERMS_PER_READ = 5;
 const SESSION_HASH_SALT_BINDING = "YURUCOMMU_SESSION_HASH_SALT";
 const SESSION_HASH_SALT_REQUIRED_ERROR =
   "active predecessor Version must expose exactly one YURUCOMMU_SESSION_HASH_SALT secret_text binding; stop and have the operator review existing secret custody before retrying. If no salt was previously configured, adding the first one changes session hashes and existing users will need to log in again.";
 const AUTH_HASH_BINDING = "AUTH_PASSWORD_HASH";
-
-function coreSchemaReadQueries() {
-  const terms = CORE_UPGRADE_SCHEMA_QUERY.split(CORE_SCHEMA_TERM_SEPARATOR);
-  if (
-    terms.length !== CORE_SCHEMA_TERM_COUNT ||
-    terms.some((term) => !/^SELECT\s/iu.test(term)) ||
-    terms.join(CORE_SCHEMA_TERM_SEPARATOR) !== CORE_UPGRADE_SCHEMA_QUERY
-  ) {
-    throw new Error("canonical Core schema preflight query terms changed");
-  }
-  const queries = [];
-  for (
-    let index = 0;
-    index < terms.length;
-    index += CORE_SCHEMA_TERMS_PER_READ
-  ) {
-    queries.push(
-      terms
-        .slice(index, index + CORE_SCHEMA_TERMS_PER_READ)
-        .join(CORE_SCHEMA_TERM_SEPARATOR),
-    );
-  }
-  return queries;
-}
 
 const asText = (value) =>
   typeof value === "string" ? value : Buffer.from(value ?? "").toString("utf8");
@@ -1752,66 +1725,33 @@ export function createCloudflareWorkerProvider({
       if (typeof databaseId !== "string" || !UUID.test(databaseId)) {
         throw new Error("invalid active Worker D1 database id");
       }
-      const rows = [];
-      for (const sql of coreSchemaReadQueries()) {
-        const body = await request(
-          `/accounts/${account}/d1/database/${encodeURIComponent(databaseId)}/query`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ sql }),
-          },
-        );
-        try {
-          if (!Array.isArray(body?.result) || body.result.length !== 1) {
-            throw new Error(
-              "D1 API must return exactly one Core schema query result",
-            );
-          }
-          const result = body.result[0];
-          const meta = result?.meta;
-          if (
-            typeof result !== "object" ||
-            result === null ||
-            Array.isArray(result) ||
-            result.success !== true ||
-            !Array.isArray(result.results) ||
-            typeof meta !== "object" ||
-            meta === null ||
-            Array.isArray(meta) ||
-            meta.changed_db !== false ||
-            meta.rows_written !== 0
-          ) {
-            throw new Error(
-              "D1 Core schema query returned malformed or write-reported results",
-            );
-          }
-          rows.push(...result.results);
-        } catch (error) {
-          throw providerError(
-            error instanceof Error
-              ? error.message
-              : "Cloudflare D1 Core schema chunk response was invalid",
-            {
-              stderr: JSON.stringify(body),
-              cause: error instanceof Error ? error : undefined,
-            },
+      const body = await request(
+        `/accounts/${account}/d1/database/${encodeURIComponent(databaseId)}/query`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sql: CORE_UPGRADE_SCHEMA_QUERY }),
+        },
+      );
+      try {
+        const result = body?.result;
+        const meta = result?.[0]?.meta;
+        if (
+          !Array.isArray(result) ||
+          result.length !== 1 ||
+          meta?.changed_db !== false ||
+          meta?.rows_written !== 0
+        ) {
+          throw new Error(
+            "D1 Core schema query returned missing or unproven metadata",
           );
         }
-      }
-      try {
-        return validateCoreUpgradeQueryResults([
-          {
-            success: true,
-            results: rows,
-            meta: { changed_db: false, rows_written: 0 },
-          },
-        ]);
+        return validateCoreUpgradeQueryResults(result);
       } catch (error) {
         throw providerError(
           error instanceof Error
             ? error.message
-            : "Cloudflare D1 Core 4.1.12 metadata response was invalid",
+            : "Cloudflare D1 Core 4.3.0 metadata response was invalid",
           {
             cause: error instanceof Error ? error : undefined,
           },
@@ -2189,7 +2129,7 @@ export async function deployYurucommuWorker({
     await releaseProvider.assertMediaDeletionSchema({ databaseId });
     if (typeof releaseProvider.assertCoreUpgradeSchema !== "function") {
       throw new Error(
-        "Worker provider is missing the required read-only Core 4.1.12 D1 preflight",
+        "Worker provider is missing the required read-only Core 4.3.0 D1 preflight",
       );
     }
     const upgradeProof = await releaseProvider.assertCoreUpgradeSchema({
@@ -2197,7 +2137,7 @@ export async function deployYurucommuWorker({
     });
     if (
       upgradeProof?.kind !== "yurucommu.core-upgrade-schema@v1" ||
-      upgradeProof.scope !== "migration-0031-through-0036-prerequisites" ||
+      upgradeProof.scope !== "migration-0031-through-0041-prerequisites" ||
       !Array.isArray(upgradeProof.migrations) ||
       upgradeProof.migrations.length !== CORE_UPGRADE_MIGRATIONS.length ||
       upgradeProof.migrations.some(
@@ -2205,7 +2145,7 @@ export async function deployYurucommuWorker({
       )
     ) {
       throw new Error(
-        "Worker provider returned invalid Core 4.1.12 D1 preflight proof",
+        "Worker provider returned invalid Core 4.3.0 D1 preflight proof",
       );
     }
 

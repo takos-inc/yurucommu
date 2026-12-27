@@ -1,5 +1,25 @@
 # Isolated Yurucommu integration peer
 
+## Current release candidate
+
+The Store candidate uses Core/API 4.3.0 with 40 SQL files. Its code-only
+preflight verifies the active database and the structures required through
+0041, including actor-scoped call history. It reads metadata only.
+The isolated install path checks the package pair, SQL hashes and ordered
+ledger. For a verified 32-entry prefix it validates eight remaining batches,
+0034 through 0041, with a readback after each. Do not use that recovery path
+on another database or after an uncertain write.
+
+The isolated peer still pins the v2.4.1 Worker built with Core/API 4.1.14.
+The release lock does not contain a matching immutable v2.5.6 Worker.
+The integration command refuses this combination before provisioning.
+To qualify a new target, verify the published Worker and its Core/API pair,
+update the target and release pins together, and rehearse the complete
+schema and application on an isolated database. The historical procedures
+below document the earlier 35-migration target.
+
+## Historical v2.4.1 integration target
+
 The product-owned entrypoint is `bun run deploy -- yurucommu-integration --environment=integration --phase=<phase>`. It is only for `https://ga-commu-20261012.yurucommu.com` and resources named `yurucommu-ga-20261012-0938-*` in the selected existing Cloudflare account. The published Worker input is the checked-in `v2.4.1` GitHub Release and its `release.lock.json` SHA-256. This does not change or repair the production `yurucommu` Worker, its credentials, data, or schema.
 
 Phases are `preflight`, `resources`, `fresh-schema`, `recover-prefix32`, `activate`, `domain`, and the isolated `test-owner-auth` repair phase. Each invocation acts on one phase. `preflight` reads the exact zone/account and full D1, R2, KV, Queue, Worker, and filtered/paginated custom-domain inventories and refuses a name collision or denied/incomplete read. `resources` repeats that check, copies the root OpenTofu model into the private operator directory, and accepts only creation of a fresh D1 database, R2 bucket, KV namespace, two Queues, and the root module's random identifier. The root model pins D1 read replication to `disabled`, matching the observed D1 mode and preventing disabled-to-null plan drift; the exact plan and post-apply readback are still required. The Worker remains disabled. The private state and plan remain in the 0700 operator directory, with state/plan mode 0600 or stricter. Raw tool/API failure diagnostics are written only to unique 0600 files beneath its 0700 `diagnostics` directory; public output prints their paths, never their credential-bearing contents. Existing resources are never imported, deleted, or adopted. A failed or uncertain apply requires authoritative state/provider inspection before any new action.

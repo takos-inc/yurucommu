@@ -20,6 +20,11 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ORIGIN = "https://ga-commu-20261012.yurucommu.com";
 const PREFIX = "yurucommu-ga-20261012-0938";
 const TAG = "v2.4.1";
+// Historical immutable Worker provenance is not a schema upgrade authority.
+// Add a new release only after its published bytes and embedded Core/API pair
+// have been independently read back. The v2.5.6 candidate has no release pin.
+const PUBLISHED_WORKER_CORE_VERSIONS = Object.freeze({ "v2.4.1": "4.1.14" });
+const INTEGRATION_SCHEMA_CORE_VERSION = "4.3.0";
 const PHASES = new Set([
   "preflight",
   "resources",
@@ -48,6 +53,13 @@ let diagnosticsDir;
 
 function insist(ok, message) {
   if (!ok) throw new Error(message);
+}
+export function assertIntegrationWorkerSchemaCompatibility(releaseTag) {
+  insist(
+    PUBLISHED_WORKER_CORE_VERSIONS[releaseTag] ===
+      INTEGRATION_SCHEMA_CORE_VERSION,
+    `published Worker ${releaseTag} is not qualified for Core/API ${INTEGRATION_SCHEMA_CORE_VERSION} schema`,
+  );
 }
 function own(value, keys, label) {
   insist(
@@ -1119,14 +1131,13 @@ async function schemaReady(t, activated = false) {
     .filter((name) => /^\d{4}_[^/]+\.sql$/u.test(name))
     .sort();
   insist(
-    expected.length === 35,
-    "published Core package does not have exactly 35 migrations",
+    expected.length === 40,
+    "published Core package does not have exactly 40 migrations",
   );
   insist(
     Array.isArray(rows) &&
-      JSON.stringify(rows.map((row) => row?.name).sort()) ===
-        JSON.stringify(expected),
-    "fresh D1 ledger differs from the exact published Core 35 migrations",
+      JSON.stringify(rows.map((row) => row?.name)) === JSON.stringify(expected),
+    "fresh D1 ledger differs from the exact published Core 40 migrations",
   );
   return db;
 }
@@ -1217,6 +1228,12 @@ export async function deployIntegration(args) {
   const phase = parseIntegrationArgs(args);
   const t = loadIntegrationTarget();
   sourceIsExact(t);
+  assertIntegrationWorkerSchemaCompatibility(t.releaseTag);
+  // Every phase, including preflight and activation, must use the exact
+  // published Core/API package pair and pinned SQL bytes. Schema phases also
+  // check again at their own write boundary.
+  const { verifyCoreInputs } = await import("./deploy-integration-schema.mjs");
+  await verifyCoreInputs(REPO);
   const source = readFileSync(join(REPO, "main.tf"), "utf8");
   assertPinnedRootDefaults(source, TAG, t.expectedUrl, t.artifactSha256);
   process.umask(0o077);
