@@ -74,7 +74,7 @@ variable "app_url" {
 }
 
 variable "encryption_key" {
-  description = "Sensitive Yurucommu encryption key injected as the ENCRYPTION_KEY Worker secret. Leave empty when the runtime is not managed by this OpenTofu module."
+  description = "Operator-provided sensitive 64-character lowercase hex key injected as the ENCRYPTION_KEY Worker secret. Required when this module deploys a Worker; preserve an existing instance's exact value across updates."
   type        = string
   default     = ""
   sensitive   = true
@@ -372,7 +372,7 @@ locals {
   provided_auth_password_hash   = local.auth_password_is_blank ? "" : var.auth_password_hash
   provided_session_hash_salt    = var.session_hash_salt
   has_takosumi_accounts_oidc    = trimspace(var.takosumi_accounts_issuer_url) != "" && trimspace(var.takosumi_accounts_client_id) != ""
-  effective_encryption_key      = local.provided_encryption_key != "" ? local.provided_encryption_key : random_id.encryption_key.hex
+  effective_encryption_key      = local.provided_encryption_key
   effective_auth_password_hash  = local.provided_auth_password_hash
   extra_worker_env              = { for name, value in var.env : name => value if trimspace(value) != "" }
   notification_push_gateway_url = trimspace(var.notification_push_gateway_url)
@@ -411,14 +411,6 @@ data "http" "worker_release_manifest" {
       condition     = local.worker_release_pin != null
       error_message = "worker_release_tag is not pinned in release.lock.json; published release pins are append-only."
     }
-  }
-}
-
-resource "random_id" "encryption_key" {
-  byte_length = 32
-
-  keepers = {
-    project_name = local.resource_prefix
   }
 }
 
@@ -673,6 +665,11 @@ resource "cloudflare_workers_script" "worker" {
     precondition {
       condition     = local.notification_push_gateway_token == "" || local.notification_push_gateway_url != ""
       error_message = "notification_push_gateway_token requires notification_push_gateway_url."
+    }
+
+    precondition {
+      condition     = !local.cloudflare_worker_enabled || local.provided_encryption_key != ""
+      error_message = "A deployed Worker requires an explicit sensitive encryption_key (64 lowercase hex characters); preserve an existing instance's exact value and never supply it through plaintext env."
     }
 
     precondition {

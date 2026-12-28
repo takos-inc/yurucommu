@@ -43802,6 +43802,56 @@ async function prepareYurucommuDeliveryEnv(batch, bindings) {
 }
 
 // scripts/yurucommu-worker-entry.ts
+var PRODUCT_BROWSER_MEDIA_PERMISSIONS_POLICY = "camera=(self), microphone=(), geolocation=()";
+var HOSTED_APP_PERMISSIONS_POLICY = [
+  "camera=()",
+  "microphone=()",
+  "geolocation=()",
+  "payment=()",
+  "usb=()",
+  "serial=()",
+  "display-capture=()"
+].join(", ");
+var HOSTED_APP_FALLBACK_CSP = [
+  "sandbox",
+  "default-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'"
+].join("; ");
+function isHostedAppRequest(request) {
+  try {
+    const rawPath = new URL(request.url).pathname;
+    let decodedPath = rawPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+    }
+    const normalized = decodedPath.replace(/^\/+/u, "/");
+    return normalized === "/hosted" || normalized.startsWith("/hosted/");
+  } catch {
+    return false;
+  }
+}
+function hasSafeHostedSandboxCsp(csp) {
+  if (!csp) return false;
+  let hasSandboxDirective = false;
+  for (const policy of csp.split(",")) {
+    for (const rawDirective of policy.split(";")) {
+      const directive = rawDirective.trim();
+      if (!directive) continue;
+      const tokens = directive.toLowerCase().split(/\s+/u);
+      if (tokens[0] === "sandbox") {
+        if (tokens.includes("allow-same-origin")) {
+          return false;
+        }
+        hasSandboxDirective = true;
+      }
+    }
+  }
+  return hasSandboxDirective;
+}
 function createYurucommuWorkerEntry(assets, migrations) {
   const backendApp2 = createYurucommuBackendApp({
     singleOwner: true,
@@ -43814,13 +43864,23 @@ function createYurucommuWorkerEntry(assets, migrations) {
   async function runRetention(runtimeEnv) {
     await runYurucommuRetention(runtimeEnv);
   }
-  function applyProductBrowserMediaPolicy(response) {
+  function applyProductBrowserMediaPolicy(response, request) {
     if (response.status === 101) return response;
     const headers = new Headers(response.headers);
-    headers.set(
-      "Permissions-Policy",
-      "camera=(self), microphone=(), geolocation=()"
-    );
+    if (isHostedAppRequest(request)) {
+      headers.set("Permissions-Policy", HOSTED_APP_PERMISSIONS_POLICY);
+      if (!hasSafeHostedSandboxCsp(headers.get("Content-Security-Policy"))) {
+        headers.set("Content-Security-Policy", HOSTED_APP_FALLBACK_CSP);
+      }
+      if (!headers.has("X-Content-Type-Options")) {
+        headers.set("X-Content-Type-Options", "nosniff");
+      }
+    } else if (!headers.has("Permissions-Policy")) {
+      headers.set(
+        "Permissions-Policy",
+        PRODUCT_BROWSER_MEDIA_PERMISSIONS_POLICY
+      );
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -43839,7 +43899,8 @@ function createYurucommuWorkerEntry(assets, migrations) {
       }
       const runtimeEnv = bindings.ASSETS ? bindings : { ...bindings, ASSETS: embeddedAssetsFetcher };
       return applyProductBrowserMediaPolicy(
-        await backendApp2.fetch(request, runtimeEnv, ctx)
+        await backendApp2.fetch(request, runtimeEnv, ctx),
+        request
       );
     },
     async queue(batch, env, ctx) {

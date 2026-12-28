@@ -84,3 +84,54 @@ run "dedicated_salt_is_exact_secret_text" {
     error_message = "The salt must use secret_text and preserve its exact bytes."
   }
 }
+
+run "enabled_worker_requires_encryption_key" {
+  command = plan
+  variables {
+    encryption_key    = ""
+    session_hash_salt = "test-only-high-entropy-fixture-salt"
+  }
+  expect_failures = [cloudflare_workers_script.worker]
+}
+
+run "blank_encryption_key_is_refused" {
+  command = plan
+  variables {
+    encryption_key    = " \n\t "
+    session_hash_salt = "test-only-high-entropy-fixture-salt"
+  }
+  expect_failures = [cloudflare_workers_script.worker]
+}
+
+run "plaintext_encryption_key_is_refused" {
+  command = plan
+  variables {
+    session_hash_salt = "test-only-high-entropy-fixture-salt"
+    env = {
+      ENCRYPTION_KEY = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+  expect_failures = [var.env]
+}
+
+run "dedicated_encryption_key_is_exact_secret_text" {
+  command = plan
+  variables {
+    session_hash_salt = "test-only-high-entropy-fixture-salt"
+  }
+  assert {
+    condition = length([
+      for binding in cloudflare_workers_script.worker[0].bindings : binding
+      if binding.name == "ENCRYPTION_KEY"
+    ]) == 1
+    error_message = "The encryption key must have exactly one Worker binding."
+  }
+  assert {
+    condition = alltrue([
+      for binding in cloudflare_workers_script.worker[0].bindings :
+      binding.type == "secret_text" && binding.text == var.encryption_key
+      if binding.name == "ENCRYPTION_KEY"
+    ])
+    error_message = "The encryption key must use secret_text with the operator-provided key."
+  }
+}

@@ -30,7 +30,6 @@ const PHASES = new Set([
   "test-owner-auth",
 ]);
 const RESOURCE_ADDRESSES = new Set([
-  "random_id.encryption_key",
   "cloudflare_d1_database.database[0]",
   "cloudflare_r2_bucket.media[0]",
   "cloudflare_workers_kv_namespace.kv[0]",

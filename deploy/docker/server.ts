@@ -16,6 +16,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 import process from "node:process";
 import {
@@ -639,40 +640,175 @@ export async function createSafeLocalStorage(
 }
 
 // ---------------------------------------------------------------------------
-// In-memory KV adapter (implements public IKeyValueStore)
+// In-memory KV adapter (bounded LRU, byte cap, active expiry sweep)
 // ---------------------------------------------------------------------------
 
-export function createMemoryKvStore(): IKeyValueStore {
-  const store = new Map<
-    string,
-    { value: string; expiration?: number; metadata?: Record<string, unknown> }
-  >();
+export interface MemoryKvStoreOptions {
+  maxEntries?: number;
+  maxTotalBytes?: number;
+  maxKeyBytes?: number;
+  maxValueBytes?: number;
+  maxMetadataBytes?: number;
+  sweepIntervalMs?: number;
+  nowMs?: () => number;
+}
 
-  const nowSeconds = () => Math.floor(Date.now() / 1000);
+const DEFAULT_KV_MAX_ENTRIES = 10_000;
+const DEFAULT_KV_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const DEFAULT_KV_MAX_KEY_BYTES = 512;
+const DEFAULT_KV_MAX_VALUE_BYTES = 256 * 1024;
+const DEFAULT_KV_MAX_METADATA_BYTES = 4 * 1024;
+const DEFAULT_KV_SWEEP_INTERVAL_MS = 60_000;
+const KV_WRITE_SWEEP_BUDGET = 64;
+
+interface MemoryKvEntry {
+  value: string;
+  expiration?: number;
+  metadata?: Record<string, unknown>;
+  sizeBytes: number;
+}
+
+async function readBoundedKvValue(
+  value: string | ArrayBuffer | ReadableStream<Uint8Array>,
+  maxValueBytes: number,
+): Promise<{ text: string; byteLength: number }> {
+  if (typeof value === "string") {
+    const byteLength = Buffer.byteLength(value, "utf8");
+    if (byteLength > maxValueBytes) {
+      throw new Error(
+        `KV value exceeds maximum size of ${maxValueBytes} bytes`,
+      );
+    }
+    return { text: value, byteLength };
+  }
+  if (value instanceof ArrayBuffer) {
+    if (value.byteLength > maxValueBytes) {
+      throw new Error(
+        `KV value exceeds maximum size of ${maxValueBytes} bytes`,
+      );
+    }
+    return {
+      text: new TextDecoder().decode(value),
+      byteLength: value.byteLength,
+    };
+  }
+  const reader = value.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+  try {
+    while (true) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      totalLength += chunk.byteLength;
+      if (totalLength > maxValueBytes) {
+        await reader.cancel();
+        throw new Error(
+          `KV value exceeds maximum size of ${maxValueBytes} bytes`,
+        );
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return {
+    text: new TextDecoder().decode(merged),
+    byteLength: totalLength,
+  };
+}
+
+export function createMemoryKvStore(
+  options: MemoryKvStoreOptions = {},
+): IKeyValueStore {
+  const maxEntries = Math.max(
+    1,
+    Math.floor(options.maxEntries ?? DEFAULT_KV_MAX_ENTRIES),
+  );
+  const maxTotalBytes = Math.max(
+    1,
+    Math.floor(options.maxTotalBytes ?? DEFAULT_KV_MAX_TOTAL_BYTES),
+  );
+  const maxKeyBytes = Math.max(
+    1,
+    Math.floor(options.maxKeyBytes ?? DEFAULT_KV_MAX_KEY_BYTES),
+  );
+  const maxValueBytes = Math.max(
+    1,
+    Math.floor(options.maxValueBytes ?? DEFAULT_KV_MAX_VALUE_BYTES),
+  );
+  const maxMetadataBytes = Math.max(
+    0,
+    Math.floor(options.maxMetadataBytes ?? DEFAULT_KV_MAX_METADATA_BYTES),
+  );
+  const sweepIntervalMs =
+    options.sweepIntervalMs ?? DEFAULT_KV_SWEEP_INTERVAL_MS;
+  const nowMs = options.nowMs ?? Date.now;
+
+  const store = new Map<string, MemoryKvEntry>();
+  let totalBytes = 0;
+
+  const nowSeconds = () => Math.floor(nowMs() / 1000);
+  const isExpired = (entry: MemoryKvEntry, now: number) =>
+    entry.expiration !== undefined && entry.expiration <= now;
+
+  function deleteEntry(key: string): boolean {
+    const existing = store.get(key);
+    if (!existing) return false;
+    store.delete(key);
+    totalBytes = Math.max(0, totalBytes - existing.sizeBytes);
+    return true;
+  }
+
+  function sweepExpired(now: number, maxInspect = Infinity): void {
+    let inspected = 0;
+    for (const [key, entry] of store.entries()) {
+      if (inspected >= maxInspect) break;
+      inspected += 1;
+      if (isExpired(entry, now)) {
+        deleteEntry(key);
+      }
+    }
+  }
+
+  if (sweepIntervalMs > 0) {
+    const sweepTimer = setInterval(() => {
+      sweepExpired(nowSeconds());
+    }, sweepIntervalMs);
+    (sweepTimer as { unref?: () => void }).unref?.();
+  }
 
   async function get(
     key: string,
-    options?: { type?: "text" },
+    getOptions?: { type?: "text" },
   ): Promise<string | null>;
   async function get<T = unknown>(
     key: string,
-    options: { type: "json" },
+    getOptions: { type: "json" },
   ): Promise<T | null>;
   async function get(
     key: string,
-    options: { type: "arrayBuffer" },
+    getOptions: { type: "arrayBuffer" },
   ): Promise<ArrayBuffer | null>;
   async function get(
     key: string,
-    options?: { type?: "text" | "json" | "arrayBuffer" },
+    getOptions?: { type?: "text" | "json" | "arrayBuffer" },
   ): Promise<string | ArrayBuffer | unknown | null> {
     const entry = store.get(key);
     if (!entry) return null;
-    if (entry.expiration && entry.expiration < nowSeconds()) {
-      store.delete(key);
+    if (isExpired(entry, nowSeconds())) {
+      deleteEntry(key);
       return null;
     }
-    const type = options?.type ?? "text";
+    // Refresh LRU recency so hot entries stay ahead of cold eviction.
+    store.delete(key);
+    store.set(key, entry);
+    const type = getOptions?.type ?? "text";
     if (type === "json") return JSON.parse(entry.value);
     if (type === "arrayBuffer") {
       return new TextEncoder().encode(entry.value).buffer;
@@ -682,32 +818,80 @@ export function createMemoryKvStore(): IKeyValueStore {
 
   return {
     get,
-    async put(key, value, options) {
-      let text: string;
-      if (typeof value === "string") {
-        text = value;
-      } else if (value instanceof ArrayBuffer) {
-        text = new TextDecoder().decode(value);
-      } else {
-        const bytes = await bodyToBytes(value as ReadableStream<Uint8Array>);
-        text = new TextDecoder().decode(bytes);
+    async put(key, value, putOptions) {
+      const keyBytes = Buffer.byteLength(key, "utf8");
+      if (keyBytes > maxKeyBytes) {
+        throw new Error(`KV key exceeds maximum size of ${maxKeyBytes} bytes`);
       }
 
+      const { text, byteLength: valueBytes } = await readBoundedKvValue(
+        value as string | ArrayBuffer | ReadableStream<Uint8Array>,
+        maxValueBytes,
+      );
+
+      let metadataBytes = 0;
+      if (putOptions?.metadata !== undefined) {
+        metadataBytes = Buffer.byteLength(
+          JSON.stringify(putOptions.metadata),
+          "utf8",
+        );
+        if (metadataBytes > maxMetadataBytes) {
+          throw new Error(
+            `KV metadata exceeds maximum size of ${maxMetadataBytes} bytes`,
+          );
+        }
+      }
+
+      const sizeBytes = keyBytes + valueBytes + metadataBytes;
+      if (sizeBytes > maxTotalBytes) {
+        throw new Error(
+          `KV entry exceeds maximum store capacity of ${maxTotalBytes} bytes`,
+        );
+      }
+
+      const now = nowSeconds();
       const expiration =
-        options?.expiration ??
-        (options?.expirationTtl !== undefined
-          ? nowSeconds() + options.expirationTtl
+        putOptions?.expiration ??
+        (putOptions?.expirationTtl !== undefined
+          ? now + putOptions.expirationTtl
           : undefined);
+
+      if (expiration !== undefined && expiration <= now) {
+        deleteEntry(key);
+        return;
+      }
+
+      // Bounded write-time pruning reclaims expired entries even when keys are
+      // never read again or listed.
+      sweepExpired(now, KV_WRITE_SWEEP_BUDGET);
+
+      deleteEntry(key);
+
+      if (store.size >= maxEntries || totalBytes + sizeBytes > maxTotalBytes) {
+        sweepExpired(now);
+      }
+
+      while (
+        (store.size >= maxEntries || totalBytes + sizeBytes > maxTotalBytes) &&
+        store.size > 0
+      ) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey === undefined) break;
+        deleteEntry(oldestKey);
+      }
+
       store.set(key, {
         value: text,
         expiration,
-        metadata: options?.metadata,
+        metadata: putOptions?.metadata,
+        sizeBytes,
       });
+      totalBytes += sizeBytes;
     },
     async delete(key) {
-      store.delete(key);
+      deleteEntry(key);
     },
-    async list(options) {
+    async list(listOptions) {
       const now = nowSeconds();
       const matched: Array<{
         name: string;
@@ -715,11 +899,13 @@ export function createMemoryKvStore(): IKeyValueStore {
         metadata?: unknown;
       }> = [];
       for (const [name, entry] of store.entries()) {
-        if (entry.expiration && entry.expiration < now) {
-          store.delete(name);
+        if (isExpired(entry, now)) {
+          deleteEntry(name);
           continue;
         }
-        if (options?.prefix && !name.startsWith(options.prefix)) continue;
+        if (listOptions?.prefix && !name.startsWith(listOptions.prefix)) {
+          continue;
+        }
         matched.push({
           name,
           expiration: entry.expiration,
@@ -727,9 +913,11 @@ export function createMemoryKvStore(): IKeyValueStore {
         });
       }
       matched.sort((left, right) => left.name.localeCompare(right.name));
-      const offset = options?.cursor ? Number.parseInt(options.cursor, 10) : 0;
+      const offset = listOptions?.cursor
+        ? Number.parseInt(listOptions.cursor, 10)
+        : 0;
       const start = Number.isFinite(offset) && offset >= 0 ? offset : 0;
-      const limit = options?.limit ?? 1000;
+      const limit = listOptions?.limit ?? 1000;
       const slice = matched.slice(start, start + limit);
       const next = start + slice.length;
       const complete = next >= matched.length;
@@ -906,13 +1094,187 @@ export async function runMigrations(
 }
 
 // ---------------------------------------------------------------------------
+// Reverse-proxy client IP sanitization and hosted-app response policy
+// ---------------------------------------------------------------------------
+
+const HOSTED_APP_PERMISSIONS_POLICY = [
+  "camera=()",
+  "microphone=()",
+  "geolocation=()",
+  "payment=()",
+  "usb=()",
+  "serial=()",
+  "display-capture=()",
+].join(", ");
+
+const HOSTED_APP_FALLBACK_CSP = [
+  "sandbox",
+  "default-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+type ProxyTrustMode = "none" | "cf" | "generic" | "legacy";
+
+function resolveProxyTrustMode(flag: string | undefined): ProxyTrustMode {
+  if (typeof flag !== "string") return "none";
+  const normalized = flag.trim().toLowerCase();
+  if (normalized === "cf" || normalized === "cloudflare") return "cf";
+  if (normalized === "generic" || normalized === "xff") return "generic";
+  if (normalized === "true" || normalized === "1") return "legacy";
+  return "none";
+}
+
+export function normalizeValidIp(
+  raw: string | null | undefined,
+): string | null {
+  if (typeof raw !== "string") return null;
+  let candidate = raw.trim();
+  if (!candidate || candidate.length > 64) return null;
+  if (candidate.startsWith("[") && candidate.endsWith("]")) {
+    candidate = candidate.slice(1, -1);
+  }
+  if (candidate.toLowerCase().startsWith("::ffff:")) {
+    const mapped = candidate.slice(7);
+    if (isIP(mapped) === 4) {
+      return mapped;
+    }
+  }
+  const version = isIP(candidate);
+  if (version === 4) return candidate;
+  if (version === 6) {
+    if (candidate.includes(".")) return null;
+    return candidate.toLowerCase();
+  }
+  return null;
+}
+
+/**
+ * Sanitizes client IP proxy headers before handing the request to
+ * `@takosjp/yurucommu-core`, preventing client-spoofed leftmost
+ * `X-Forwarded-For` values and malformed IPv6 strings from defeating login
+ * lockout or rate limits.
+ */
+export function sanitizeProxyClientIpRequest(
+  request: Request,
+  trustProxy: string | undefined,
+): Request {
+  const hasXff = request.headers.has("x-forwarded-for");
+  const hasXRealIp = request.headers.has("x-real-ip");
+  const hasCfIp = request.headers.has("cf-connecting-ip");
+  if (!hasXff && !hasXRealIp && !hasCfIp) {
+    return request;
+  }
+
+  const mode = resolveProxyTrustMode(trustProxy);
+  let resolvedIp: string | null = null;
+
+  if (mode === "cf") {
+    // Cloudflare overwrites CF-Connecting-IP on every request; strip XFF and
+    // X-Real-IP unconditionally so malformed/absent CF headers never fall back
+    // to client-spoofed leftmost X-Forwarded-For entries.
+    resolvedIp = normalizeValidIp(request.headers.get("cf-connecting-ip"));
+  } else if (mode === "generic" || mode === "legacy") {
+    const rawXff = request.headers.get("x-forwarded-for") ?? "";
+    const hops = rawXff
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (hops.length > 0) {
+      // Standard appending reverse proxies (nginx $proxy_add_x_forwarded_for,
+      // Caddy, HAProxy, Envoy, ALB) append the true client peer IP as the
+      // rightmost entry; never fall back to client-controlled leftmost entries.
+      resolvedIp = normalizeValidIp(hops[hops.length - 1]);
+    } else if (hasXRealIp) {
+      resolvedIp = normalizeValidIp(request.headers.get("x-real-ip"));
+    } else if (mode === "legacy" && hasCfIp) {
+      resolvedIp = normalizeValidIp(request.headers.get("cf-connecting-ip"));
+    }
+  }
+
+  const headers = new Headers(request.headers);
+  headers.delete("x-forwarded-for");
+  headers.delete("x-real-ip");
+  headers.delete("cf-connecting-ip");
+
+  if (resolvedIp) {
+    if (mode === "cf") {
+      headers.set("cf-connecting-ip", resolvedIp);
+    } else if (mode === "generic" || mode === "legacy") {
+      headers.set("x-forwarded-for", resolvedIp);
+    }
+  }
+
+  const init: RequestInit & { duplex?: "half" } = {
+    method: request.method,
+    headers,
+    signal: request.signal,
+    redirect: request.redirect,
+  };
+  if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
+    init.body = request.body;
+    init.duplex = "half";
+  }
+
+  return new Request(request.url, init);
+}
+
+function isHostedAppRequest(request?: Request): boolean {
+  if (!request) return false;
+  try {
+    const rawPath = new URL(request.url).pathname;
+    let decodedPath = rawPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      // Fall back to raw pathname when percent-encoding is malformed.
+    }
+    const normalized = decodedPath.replace(/^\/+/u, "/");
+    return normalized === "/hosted" || normalized.startsWith("/hosted/");
+  } catch {
+    return false;
+  }
+}
+
+function hasSafeHostedSandboxCsp(csp: string | null): boolean {
+  if (!csp) return false;
+  let hasSandboxDirective = false;
+  for (const policy of csp.split(",")) {
+    for (const rawDirective of policy.split(";")) {
+      const directive = rawDirective.trim();
+      if (!directive) continue;
+      const tokens = directive.toLowerCase().split(/\s+/u);
+      if (tokens[0] === "sandbox") {
+        if (tokens.includes("allow-same-origin")) {
+          return false;
+        }
+        hasSandboxDirective = true;
+      }
+    }
+  }
+  return hasSandboxDirective;
+}
+
+// ---------------------------------------------------------------------------
 // Product-wired Yurucommu HTTP handler
 // ---------------------------------------------------------------------------
 
-export function applyYurucommuResponsePolicy(response: Response): Response {
+export function applyYurucommuResponsePolicy(
+  response: Response,
+  request?: Request,
+): Response {
   if (response.status === 101) return response;
   const headers = new Headers(response.headers);
-  headers.set("Permissions-Policy", YURUCOMMU_PERMISSIONS_POLICY);
+  if (isHostedAppRequest(request)) {
+    headers.set("Permissions-Policy", HOSTED_APP_PERMISSIONS_POLICY);
+    if (!hasSafeHostedSandboxCsp(headers.get("Content-Security-Policy"))) {
+      headers.set("Content-Security-Policy", HOSTED_APP_FALLBACK_CSP);
+    }
+  } else if (!headers.has("Permissions-Policy")) {
+    headers.set("Permissions-Policy", YURUCOMMU_PERMISSIONS_POLICY);
+  }
   if (!headers.has("x-content-type-options")) {
     headers.set("x-content-type-options", "nosniff");
   }
@@ -927,6 +1289,26 @@ export type DockerExecutionContext = Parameters<
   ReturnType<typeof createYurucommuBackendApp>["fetch"]
 >[2];
 
+function normalizeContextSocketIp(
+  ctx: DockerExecutionContext | undefined,
+): DockerExecutionContext | undefined {
+  if (!ctx || !ctx.props || typeof ctx.props !== "object") return ctx;
+  const props = ctx.props as Record<string, unknown>;
+  if (typeof props.socketIp !== "string") return ctx;
+  const normalized = normalizeValidIp(props.socketIp);
+  if (normalized === props.socketIp) return ctx;
+  const nextProps = { ...props };
+  if (normalized) {
+    nextProps.socketIp = normalized;
+  } else {
+    delete nextProps.socketIp;
+  }
+  return {
+    ...ctx,
+    props: nextProps,
+  };
+}
+
 export function createYurucommuDockerApp() {
   const backendApp = createYurucommuBackendApp({
     singleOwner: true,
@@ -940,8 +1322,14 @@ export function createYurucommuDockerApp() {
       env: Env,
       ctx?: DockerExecutionContext,
     ): Promise<Response> {
+      const sanitizedRequest = sanitizeProxyClientIpRequest(
+        request,
+        env.TAKOS_TRUST_PROXY,
+      );
+      const normalizedCtx = normalizeContextSocketIp(ctx);
       return applyYurucommuResponsePolicy(
-        await backendApp.fetch(request, env, ctx),
+        await backendApp.fetch(sanitizedRequest, env, normalizedCtx),
+        request,
       );
     },
   };
