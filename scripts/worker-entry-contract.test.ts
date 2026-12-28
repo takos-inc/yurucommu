@@ -1526,6 +1526,9 @@ describe("embedded asset lookup", () => {
       "/hosted/sub1/demo/feed.xml",
       "/hosted/sub1/demo/app.js",
       "/hosted/sub1/demo/missing.xml",
+      "/%68osted/sub1/demo/exploit.xml%ZZ",
+      "/%68osted%2Fsub1/demo/exploit.xml%ZZ",
+      "/hosted/sub1/demo/%ZZ",
     ]) {
       const res = await fetch(
         new Request(`${origin}${hostedPath}`),
@@ -1543,5 +1546,20 @@ describe("embedded asset lookup", () => {
         "nosniff",
       );
     }
+
+    const ordinaryRoute = await fetch(
+      new Request(`${origin}/hosted-docs`, {
+        headers: { accept: "text/html" },
+      }),
+      workerEnv,
+      {},
+    );
+    expect(ordinaryRoute.status).toBe(200);
+    expect(ordinaryRoute.headers.get("permissions-policy")).toBe(
+      "camera=(self), microphone=(), geolocation=()",
+    );
+    expect(ordinaryRoute.headers.get("content-security-policy")).not.toContain(
+      "sandbox",
+    );
   });
 });

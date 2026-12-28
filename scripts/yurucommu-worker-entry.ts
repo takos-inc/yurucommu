@@ -67,7 +67,12 @@ function isHostedAppRequest(request: Request): boolean {
     try {
       decodedPath = decodeURIComponent(rawPath);
     } catch {
-      // Fall back to raw pathname when percent-encoding is malformed.
+      // A router can still decode valid escapes in another segment when one
+      // escape is malformed. Decode ASCII escapes independently so that an
+      // encoded /hosted prefix cannot evade the response policy.
+      decodedPath = rawPath.replace(/%([0-7][0-9a-f])/giu, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      );
     }
     const normalized = decodedPath.replace(/^\/+/u, "/");
     return normalized === "/hosted" || normalized.startsWith("/hosted/");
