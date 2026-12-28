@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -1339,6 +1346,246 @@ describe("small yurucommu Pages publisher", () => {
       }).catch((error) => error);
       expect(failureOf(oversizedFailure).phase).toBe("PRE_UPLOAD_FAILURE");
       expect(oversizedFailure.message).toContain("exceeds");
+    }));
+
+  test("stages only verified manifest-listed regular files from historical archives and rejects symlinks or unlisted staged files", () =>
+    cleanFixture(async ({ repo, index }) => {
+      const oldWorker = Buffer.from(
+        "export default { fetch() { return new Response('2.5.4'); } };\n",
+      );
+      const oldWorkerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.4/yurucommu-worker.js",
+              sha256: resultDigest(oldWorker),
+              moduleType: "esm",
+            },
+          ],
+        }) + "\n",
+      );
+      const oldSchemaManifest = Buffer.from(
+        JSON.stringify({ files: [] }) + "\n",
+      );
+
+      const newWorker = Buffer.from(
+        "export default { fetch() { return new Response('2.5.5'); } };\n",
+      );
+      const newWorkerManifest = Buffer.from(
+        JSON.stringify({
+          entrypoint: "yurucommu-worker.js",
+          files: [
+            {
+              path: "yurucommu-worker.js",
+              url: "https://yurucommu.com/artifacts/edge-v2/v2.5.5/yurucommu-worker.js",
+              sha256: resultDigest(newWorker),
+              moduleType: "esm",
+            },
+          ],
+        }) + "\n",
+      );
+      const newSchemaManifest = Buffer.from(
+        JSON.stringify({ files: [] }) + "\n",
+      );
+
+      await mkdir(join(repo, "deploy", "takoform-edge-v2"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(repo, "deploy", "takoform-edge-v2", "variables.tf"),
+        `variable "worker_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/worker-manifest.json"\n}\nvariable "worker_manifest_sha256" {\n  default = "${resultDigest(newWorkerManifest)}"\n}\nvariable "schema_manifest_url" {\n  default = "https://yurucommu.com/artifacts/edge-v2/v2.5.5/schema-manifest.json"\n}\nvariable "schema_manifest_sha256" {\n  default = "${resultDigest(newSchemaManifest)}"\n}\n`,
+      );
+
+      const pins = {
+        "2.5.4": {
+          workerManifestSha256: resultDigest(oldWorkerManifest),
+          schemaManifestSha256: resultDigest(oldSchemaManifest),
+        },
+      };
+
+      const outsideSecret = join(repo, "outside-secret.txt");
+      await writeFile(outsideSecret, "secret-data\n");
+
+      // 1. Archive containing unlisted files and an unlisted symlink must stage
+      //    ONLY the exact verified manifest-listed files into the Pages upload.
+      const pollutedArchive = join(repo, ".archive-polluted");
+      await mkdir(join(pollutedArchive, "v2.5.4", "sneaky"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(pollutedArchive, "v2.5.4", "yurucommu-worker.js"),
+        oldWorker,
+      );
+      await writeFile(
+        join(pollutedArchive, "v2.5.4", "worker-manifest.json"),
+        oldWorkerManifest,
+      );
+      await writeFile(
+        join(pollutedArchive, "v2.5.4", "schema-manifest.json"),
+        oldSchemaManifest,
+      );
+      await writeFile(
+        join(pollutedArchive, "v2.5.4", "evil.html"),
+        "<script>alert(1)</script>\n",
+      );
+      await writeFile(
+        join(pollutedArchive, "v2.5.4", "sneaky", "pwn.js"),
+        "alert(1);\n",
+      );
+      await symlink(outsideSecret, join(pollutedArchive, "v2.5.4", "leak.txt"));
+
+      const served = new Map<string, Buffer>([
+        ["/", index],
+        ["/artifacts/edge-v2/v2.5.5/worker-manifest.json", newWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.5/schema-manifest.json", newSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.5/yurucommu-worker.js", newWorker],
+        ["/artifacts/edge-v2/v2.5.4/worker-manifest.json", oldWorkerManifest],
+        ["/artifacts/edge-v2/v2.5.4/schema-manifest.json", oldSchemaManifest],
+        ["/artifacts/edge-v2/v2.5.4/yurucommu-worker.js", oldWorker],
+      ]);
+
+      let stagedPriorEntries: string[] = [];
+      const cleanResult = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: pollutedArchive,
+        historicalManifestPins: pins,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              newWorkerManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              newSchemaManifest,
+            );
+            await writeFile(join(outputDir, "yurucommu-worker.js"), newWorker);
+          },
+          upload: async ({ siteRoot }) => {
+            stagedPriorEntries = (
+              await readdir(join(siteRoot, "artifacts", "edge-v2", "v2.5.4"))
+            ).sort();
+            return { url: immutableUrl };
+          },
+        },
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          const body = served.get(url.pathname);
+          return new Response(body ? new Uint8Array(body) : "not found", {
+            status: body ? 200 : 404,
+          });
+        },
+      });
+      expect(cleanResult.status).toBe("PUBLISHED");
+      expect(stagedPriorEntries).toEqual([
+        "schema-manifest.json",
+        "worker-manifest.json",
+        "yurucommu-worker.js",
+      ]);
+
+      // 2. Archive whose manifest-listed file is a symlink fails closed BEFORE upload.
+      const symlinkFileArchive = join(repo, ".archive-symlink-file");
+      const externalWorker = join(repo, "external-worker.js");
+      await writeFile(externalWorker, oldWorker);
+      await mkdir(join(symlinkFileArchive, "v2.5.4"), { recursive: true });
+      await symlink(
+        externalWorker,
+        join(symlinkFileArchive, "v2.5.4", "yurucommu-worker.js"),
+      );
+      await writeFile(
+        join(symlinkFileArchive, "v2.5.4", "worker-manifest.json"),
+        oldWorkerManifest,
+      );
+      await writeFile(
+        join(symlinkFileArchive, "v2.5.4", "schema-manifest.json"),
+        oldSchemaManifest,
+      );
+
+      let symlinkUploads = 0;
+      const symlinkFileFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: symlinkFileArchive,
+        historicalManifestPins: pins,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          upload: async () => {
+            symlinkUploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(symlinkFileFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(symlinkFileFailure.message).toContain("symlink");
+      expect(symlinkUploads).toBe(0);
+
+      // 3. Archive whose v<version> directory itself is a symlink fails closed BEFORE upload.
+      const symlinkDirArchive = join(repo, ".archive-symlink-dir");
+      await mkdir(symlinkDirArchive, { recursive: true });
+      await symlink(
+        join(pollutedArchive, "v2.5.4"),
+        join(symlinkDirArchive, "v2.5.4"),
+      );
+      const symlinkDirFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: symlinkDirArchive,
+        historicalManifestPins: pins,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          upload: async () => {
+            symlinkUploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(symlinkDirFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(symlinkDirFailure.message).toContain("symlink");
+      expect(symlinkUploads).toBe(0);
+
+      // 4. Unlisted extra file dropped into active staged outputDir fails closed BEFORE upload.
+      const extraStagedFailure = await deployYurucommuSite({
+        repo,
+        environment: "integration",
+        includeEdgeV2Artifacts: true,
+        preservedEdgeV2ArtifactsDir: pollutedArchive,
+        historicalManifestPins: pins,
+        git: async (args) => (args[0] === "branch" ? "feature/edge" : commit),
+        provider: {
+          check: async () => {},
+          stageEdgeV2Artifacts: async ({ outputDir }) => {
+            await mkdir(outputDir, { recursive: true });
+            await writeFile(
+              join(outputDir, "worker-manifest.json"),
+              newWorkerManifest,
+            );
+            await writeFile(
+              join(outputDir, "schema-manifest.json"),
+              newSchemaManifest,
+            );
+            await writeFile(join(outputDir, "yurucommu-worker.js"), newWorker);
+            await writeFile(join(outputDir, "smuggled.html"), "<script/>");
+          },
+          upload: async () => {
+            symlinkUploads += 1;
+            return { url: immutableUrl };
+          },
+        },
+      }).catch((error) => error);
+      expect(failureOf(extraStagedFailure).phase).toBe("PRE_UPLOAD_FAILURE");
+      expect(extraStagedFailure.message).toContain("not listed");
+      expect(symlinkUploads).toBe(0);
     }));
 });
 
