@@ -240,3 +240,15 @@ variable "notification_push_gateway_token" {
   sensitive   = true
   nullable    = false
 }
+
+variable "resource_allowance_id" {
+  description = "Optional explicit Settlement Allowance ID for all ten Edge resources. Leave empty to use the provider's TAKOFORM_ALLOWANCE_ID for initial creation."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = var.resource_allowance_id == "" || (trimspace(var.resource_allowance_id) == var.resource_allowance_id && length(var.resource_allowance_id) <= 256)
+    error_message = "resource_allowance_id must be empty or an unpadded ID of at most 256 characters."
+  }
+}

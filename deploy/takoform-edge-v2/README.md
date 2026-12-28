@@ -52,6 +52,24 @@ tofu -chdir=deploy/takoform-edge-v2 init
 tofu -chdir=deploy/takoform-edge-v2 apply
 ```
 
+## Resume on a New Settlement Allowance
+
+The default `resource_allowance_id = ""` leaves every resource's `allowance_id` null, so ordinary initial installs continue to use the provider's `TAKOFORM_ALLOWANCE_ID`. For an existing installation, explicitly set `resource_allowance_id` to a new, already authorized Allowance ID. The module applies it to all ten Edge resources without changing their resource UIDs. Set `TAKOFORM_ALLOWANCE_ID` to the same new ID for the provider's fallback, and keep the existing state and all secret inputs unchanged.
+
+To reactivate the Worker on the new Allowance, also advance `private_inputs_version` once. This makes the provider send a full write-only Worker input replacement while the other nine resources receive billing-only updates:
+
+```bash
+export TAKOFORM_ALLOWANCE_ID="<new-authorized-allowance-id>"
+export TF_VAR_resource_allowance_id="$TAKOFORM_ALLOWANCE_ID"
+export TF_VAR_private_inputs_version="<next-version>"
+
+tofu -chdir=deploy/takoform-edge-v2 plan -out=resume.tfplan
+tofu -chdir=deploy/takoform-edge-v2 apply resume.tfplan
+tofu -chdir=deploy/takoform-edge-v2 plan
+```
+
+Review the saved plan before applying: all ten resources should update in place, with no replacement or deletion. The last plan should have no changes; confirm the Worker URL and retained app data through the Host after activation. Do not use the published Edge provider v2.0.0 backed by SDK v1.0.2 for this operation: it rejects billing-only changes on Forms without spec updates. Use a provider release that includes the billing-only update fix, once available. A failed or ambiguous apply requires state and Host readback before another attempt.
+
 ## Validation
 
 ```bash

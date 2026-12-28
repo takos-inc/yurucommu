@@ -101,12 +101,14 @@ resource "random_bytes" "session_hash_salt" {
 }
 
 resource "edge_sqlite_database" "database" {
-  name = "${var.project_name}-db"
-  spec = {}
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-db"
+  spec         = {}
 }
 
 resource "edge_sqlite_migration" "schema" {
-  name = "${var.project_name}-schema"
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-schema"
   spec = {
     database = {
       resource_uid = edge_sqlite_database.database.id
@@ -116,29 +118,34 @@ resource "edge_sqlite_migration" "schema" {
 }
 
 resource "edge_kv_namespace" "kv" {
-  name = "${var.project_name}-kv"
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-kv"
 }
 
 resource "edge_object_bucket" "media" {
-  name = "${var.project_name}-media"
-  spec = {}
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-media"
+  spec         = {}
 }
 
 resource "edge_queue" "delivery" {
-  name = local.delivery_queue_name
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = local.delivery_queue_name
   spec = {
     message_retention_seconds = 345600
   }
 }
 
 resource "edge_queue" "delivery_dlq" {
-  name = local.delivery_dlq_name
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = local.delivery_dlq_name
   spec = {
     message_retention_seconds = 1209600
   }
 }
 
 resource "edge_worker" "worker" {
+  allowance_id              = var.resource_allowance_id != "" ? var.resource_allowance_id : null
   name                      = var.project_name
   private_inputs_wo         = local.worker_private_inputs
   private_inputs_wo_version = var.private_inputs_version
@@ -194,7 +201,8 @@ resource "edge_worker" "worker" {
 }
 
 resource "edge_queue_consumer" "delivery" {
-  name = "${var.project_name}-delivery-consumer"
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-delivery-consumer"
   spec = {
     queue = {
       resource_uid = edge_queue.delivery.id
@@ -214,7 +222,8 @@ resource "edge_queue_consumer" "delivery" {
 }
 
 resource "edge_queue_consumer" "delivery_dlq" {
-  name = "${var.project_name}-delivery-dlq-consumer"
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-delivery-dlq-consumer"
   spec = {
     queue = {
       resource_uid = edge_queue.delivery_dlq.id
@@ -231,7 +240,8 @@ resource "edge_queue_consumer" "delivery_dlq" {
 }
 
 resource "edge_cron_trigger" "retention" {
-  name = "${var.project_name}-retention"
+  allowance_id = var.resource_allowance_id != "" ? var.resource_allowance_id : null
+  name         = "${var.project_name}-retention"
   spec = {
     worker = {
       resource_uid = edge_worker.worker.id

@@ -231,6 +231,15 @@ test("deploy/takoform-edge-v2 HCL stays formatted and uses native Edge 2.0.0 res
   expect(mainTf).toContain('resource "edge_cron_trigger" "retention"');
   expect(mainTf).toContain("private_inputs_wo");
   expect(mainTf).toContain("private_inputs_wo_version");
+  expect(
+    mainTf.match(
+      /allowance_id\s+= var\.resource_allowance_id != "" \? var\.resource_allowance_id : null/g,
+    ),
+  ).toHaveLength(10);
+  const variablesTf = await readFile(new URL("variables.tf", edgeDir), "utf8");
+  expect(variablesTf).toMatch(
+    /variable "resource_allowance_id" \{[\s\S]*?default\s+= ""/,
+  );
   expect(mainTf).toContain('YURUCOMMU_RUNTIME_LANE = "cloudflare"');
   expect(mainTf).not.toContain("edge_module_worker");
   expect(mainTf).not.toContain("edge_worker_endpoint");
