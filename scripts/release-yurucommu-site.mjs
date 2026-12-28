@@ -4,9 +4,12 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -499,6 +502,139 @@ function resolveSafeArtifactPath(baseDir, relPath, contextLabel) {
   return targetResolved;
 }
 
+const DESCRIPTOR_MANIFEST_NAMES = new Set([
+  "worker-manifest.json",
+  "schema-manifest.json",
+]);
+
+function assertRealDirectory(dirPath, contextLabel) {
+  let stats;
+  try {
+    stats = lstatSync(dirPath);
+  } catch (error) {
+    throw new Error(`${contextLabel} directory is missing: ${dirPath}`, {
+      cause: error,
+    });
+  }
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new Error(
+      `${contextLabel} must be a real directory (symlinks are disallowed): ${dirPath}`,
+    );
+  }
+  return realpathSync(dirPath);
+}
+
+/**
+ * Resolves a manifest-relative path under `baseDir`, rejecting any symbolic
+ * link in `baseDir`, intermediate directories, or the target file itself, and
+ * guaranteeing that `realpathSync` stays contained inside `baseDir`.
+ */
+function resolveVerifiedRegularArtifactFile(baseDir, relPath, contextLabel) {
+  resolveSafeArtifactPath(baseDir, relPath, contextLabel);
+  const realBase = assertRealDirectory(baseDir, contextLabel);
+  const segments = relPath.split("/");
+  let cursor = baseDir;
+  let finalStats = null;
+  for (let index = 0; index < segments.length; index += 1) {
+    cursor = join(cursor, segments[index]);
+    const stats = lstatSync(cursor);
+    if (stats.isSymbolicLink()) {
+      throw new Error(
+        `${contextLabel} contains disallowed symlink: ${relPath}`,
+      );
+    }
+    if (index < segments.length - 1) {
+      if (!stats.isDirectory()) {
+        throw new Error(
+          `${contextLabel} parent path is not a directory: ${relPath}`,
+        );
+      }
+    } else {
+      if (!stats.isFile()) {
+        throw new Error(`${contextLabel} must be a regular file: ${relPath}`);
+      }
+      finalStats = stats;
+    }
+  }
+  const realTarget = realpathSync(cursor);
+  const realPrefix = realBase.endsWith(sep) ? realBase : realBase + sep;
+  if (!realTarget.startsWith(realPrefix)) {
+    throw new Error(
+      `${contextLabel} path escapes staging directory via realpath: ${relPath}`,
+    );
+  }
+  return { filePath: realTarget, size: finalStats.size };
+}
+
+function readVerifiedRegularArtifactFile(
+  baseDir,
+  relPath,
+  maxBytes,
+  contextLabel,
+) {
+  const { filePath, size } = resolveVerifiedRegularArtifactFile(
+    baseDir,
+    relPath,
+    contextLabel,
+  );
+  if (size > maxBytes) {
+    throw new Error(
+      `${contextLabel} ${relPath} exceeds ${maxBytes} byte limit`,
+    );
+  }
+  return { filePath, bytes: readFileSync(filePath) };
+}
+
+function assertExactStagedArtifactTree(
+  artifactDir,
+  allowedRelPaths,
+  labelPrefix,
+) {
+  const realBase = assertRealDirectory(
+    artifactDir,
+    `staged ${labelPrefix || "artifact"}`,
+  );
+  const realPrefix = realBase.endsWith(sep) ? realBase : realBase + sep;
+  const walk = (currentDir, relPrefix) => {
+    const entries = readdirSync(currentDir);
+    if (relPrefix && entries.length === 0) {
+      throw new Error(
+        `staged ${labelPrefix}${relPrefix} is an unlisted empty directory`,
+      );
+    }
+    for (const name of entries) {
+      const fullPath = join(currentDir, name);
+      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
+      const stats = lstatSync(fullPath);
+      if (stats.isSymbolicLink()) {
+        throw new Error(
+          `staged ${labelPrefix}${relPath} is a disallowed symlink`,
+        );
+      }
+      const realEntry = realpathSync(fullPath);
+      if (!realEntry.startsWith(realPrefix)) {
+        throw new Error(
+          `staged ${labelPrefix}${relPath} escapes staging directory`,
+        );
+      }
+      if (stats.isDirectory()) {
+        walk(fullPath, relPath);
+      } else if (stats.isFile()) {
+        if (!allowedRelPaths.has(relPath)) {
+          throw new Error(
+            `staged ${labelPrefix}${relPath} is not listed in Edge v2 manifests`,
+          );
+        }
+      } else {
+        throw new Error(
+          `staged ${labelPrefix}${relPath} is not a regular file or directory`,
+        );
+      }
+    }
+  };
+  walk(artifactDir, "");
+}
+
 async function readBoundedResponseBytes(response, maxBytes, url) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -609,6 +745,11 @@ async function hydrateLockedHistoricalVersionFromOrigin({
         entry?.path,
         `hydrated ${priorTag}/${label}`,
       );
+      if (DESCRIPTOR_MANIFEST_NAMES.has(entry.path)) {
+        throw new Error(
+          `hydrated ${priorTag}/${label} cannot reference descriptor ${entry.path}`,
+        );
+      }
       const expectedFileUrl = `${baseUrl}${entry.path}`;
       if (entry.url !== expectedFileUrl) {
         throw new Error(
@@ -655,8 +796,15 @@ function collectOrderedTagArtifactFiles(artifactParent, tag) {
   pushRel("worker-manifest.json");
   pushRel("schema-manifest.json");
   return orderedRelPaths.map((relPath) => {
-    const filePath = resolveSafeArtifactPath(tagDir, relPath, `${tag} R2 key`);
-    const bytes = readFileSync(filePath);
+    const maxBytes = DESCRIPTOR_MANIFEST_NAMES.has(relPath)
+      ? MAX_MANIFEST_BYTES
+      : MAX_FILE_BYTES;
+    const { filePath, bytes } = readVerifiedRegularArtifactFile(
+      tagDir,
+      relPath,
+      maxBytes,
+      `${tag} R2 key`,
+    );
     return {
       tag,
       relPath,
@@ -819,18 +967,27 @@ function verifyStagedEdgeV2Manifests(
   labelPrefix,
   expectedTag,
   expectedPayloadBaseUrl = null,
+  { requireExactTree = true } = {},
 ) {
-  const workerManifestBytes = readFileSync(
-    join(artifactDir, "worker-manifest.json"),
+  const { bytes: workerManifestBytes } = readVerifiedRegularArtifactFile(
+    artifactDir,
+    "worker-manifest.json",
+    MAX_MANIFEST_BYTES,
+    `staged ${labelPrefix}worker-manifest.json`,
   );
-  const schemaManifestBytes = readFileSync(
-    join(artifactDir, "schema-manifest.json"),
+  const { bytes: schemaManifestBytes } = readVerifiedRegularArtifactFile(
+    artifactDir,
+    "schema-manifest.json",
+    MAX_MANIFEST_BYTES,
+    `staged ${labelPrefix}schema-manifest.json`,
   );
   const workerManifest = JSON.parse(workerManifestBytes.toString("utf8"));
   const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
   const expectedBaseUrl = expectedTag
     ? `${PUBLIC_ORIGIN}/artifacts/edge-v2/${expectedTag}/`
     : null;
+  const allowedRelPaths = new Set(DESCRIPTOR_MANIFEST_NAMES);
+  const verifiedFiles = new Map();
   for (const [label, manifest] of [
     ["worker-manifest.json", workerManifest],
     ["schema-manifest.json", schemaManifest],
@@ -839,9 +996,15 @@ function verifyStagedEdgeV2Manifests(
       throw new Error(`${labelPrefix}${label} is missing files array`);
     }
     for (const entry of manifest.files) {
-      const entryPath = resolveSafeArtifactPath(
+      if (DESCRIPTOR_MANIFEST_NAMES.has(entry?.path)) {
+        throw new Error(
+          `${labelPrefix}${label} cannot reference descriptor ${entry.path}`,
+        );
+      }
+      const { bytes: entryBytes } = readVerifiedRegularArtifactFile(
         artifactDir,
         entry?.path,
+        MAX_FILE_BYTES,
         `${labelPrefix}${label}`,
       );
       const matchesSiteMirror =
@@ -866,21 +1029,84 @@ function verifyStagedEdgeV2Manifests(
           `staged ${labelPrefix}${label} entry ${entry.path} url ${entry.url} does not match its versioned mirror or pinned Git source`,
         );
       }
-      const entryBytes = readFileSync(entryPath);
       const entrySha = bytesDigest(entryBytes);
       if (entrySha !== entry.sha256) {
         throw new Error(
           `staged ${labelPrefix}${entry.path} sha256 ${entrySha} does not match ${label} entry ${entry.sha256}`,
         );
       }
+      allowedRelPaths.add(entry.path);
+      verifiedFiles.set(entry.path, entryBytes);
     }
+  }
+  if (requireExactTree) {
+    assertExactStagedArtifactTree(artifactDir, allowedRelPaths, labelPrefix);
   }
   return {
     workerManifestBytes,
     schemaManifestBytes,
     workerManifest,
     schemaManifest,
+    verifiedFiles,
   };
+}
+
+/**
+ * Verifies an archived historical Edge v2 directory against its pinned
+ * manifest digests (rejecting any symlink or path escape) and copies ONLY
+ * `worker-manifest.json`, `schema-manifest.json`, and the exact manifest-listed
+ * regular files into a fresh `targetDir`.
+ */
+function stageVerifiedArchiveEdgeV2Version({
+  sourceDir,
+  priorTag,
+  expectedPin,
+  targetDir,
+}) {
+  assertRealDirectory(sourceDir, `archived ${priorTag}`);
+  const { bytes: workerManifestBytes } = readVerifiedRegularArtifactFile(
+    sourceDir,
+    "worker-manifest.json",
+    MAX_MANIFEST_BYTES,
+    `archived ${priorTag}/worker-manifest.json`,
+  );
+  const { bytes: schemaManifestBytes } = readVerifiedRegularArtifactFile(
+    sourceDir,
+    "schema-manifest.json",
+    MAX_MANIFEST_BYTES,
+    `archived ${priorTag}/schema-manifest.json`,
+  );
+  const archivedWorkerSha = bytesDigest(workerManifestBytes);
+  const archivedSchemaSha = bytesDigest(schemaManifestBytes);
+  if (archivedWorkerSha !== expectedPin.workerManifestSha256) {
+    throw new Error(
+      `archived ${priorTag}/worker-manifest.json sha256 ${archivedWorkerSha} does not match pinned historical digest ${expectedPin.workerManifestSha256}`,
+    );
+  }
+  if (archivedSchemaSha !== expectedPin.schemaManifestSha256) {
+    throw new Error(
+      `archived ${priorTag}/schema-manifest.json sha256 ${archivedSchemaSha} does not match pinned historical digest ${expectedPin.schemaManifestSha256}`,
+    );
+  }
+  const { verifiedFiles } = verifyStagedEdgeV2Manifests(
+    sourceDir,
+    `${priorTag}/`,
+    priorTag,
+    null,
+    { requireExactTree: false },
+  );
+  mkdirSync(targetDir, { recursive: true });
+  for (const [relPath, fileBytes] of verifiedFiles.entries()) {
+    const outPath = resolveSafeArtifactPath(
+      targetDir,
+      relPath,
+      `staged ${priorTag}/`,
+    );
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, fileBytes);
+  }
+  writeFileSync(join(targetDir, "worker-manifest.json"), workerManifestBytes);
+  writeFileSync(join(targetDir, "schema-manifest.json"), schemaManifestBytes);
 }
 
 async function stageSiteWithEdgeV2Artifacts({
@@ -936,12 +1162,26 @@ async function stageSiteWithEdgeV2Artifacts({
       const priorTag = `v${priorVersion}`;
       const targetDir = join(artifactParent, priorTag);
       const sourceDir = archiveDir ? resolve(archiveDir, priorTag) : null;
-      if (
-        sourceDir &&
-        existsSync(sourceDir) &&
-        statSync(sourceDir).isDirectory()
-      ) {
-        cpSync(sourceDir, targetDir, { recursive: true });
+      let sourceStats = null;
+      if (sourceDir) {
+        try {
+          sourceStats = lstatSync(sourceDir);
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+        }
+      }
+      if (sourceStats) {
+        if (sourceStats.isSymbolicLink() || !sourceStats.isDirectory()) {
+          throw new Error(
+            `archived ${priorTag} path under ${archiveDir} must be a real directory (symlinks are disallowed)`,
+          );
+        }
+        stageVerifiedArchiveEdgeV2Version({
+          sourceDir,
+          priorTag,
+          expectedPin,
+          targetDir,
+        });
       } else if (hydrateEnabled) {
         await hydrateLockedHistoricalVersionFromOrigin({
           fetchImpl,
@@ -1018,14 +1258,23 @@ async function stageSiteWithEdgeV2Artifacts({
       );
     }
 
-    const workerManifestBytes = readFileSync(
-      join(artifactDir, "worker-manifest.json"),
+    const { bytes: workerManifestBytes } = readVerifiedRegularArtifactFile(
+      artifactDir,
+      "worker-manifest.json",
+      MAX_MANIFEST_BYTES,
+      "built worker-manifest.json",
     );
-    const schemaManifestBytes = readFileSync(
-      join(artifactDir, "schema-manifest.json"),
+    const { bytes: schemaManifestBytes } = readVerifiedRegularArtifactFile(
+      artifactDir,
+      "schema-manifest.json",
+      MAX_MANIFEST_BYTES,
+      "built schema-manifest.json",
     );
-    const workerEntryBytes = readFileSync(
-      join(artifactDir, "yurucommu-worker.js"),
+    const { bytes: workerEntryBytes } = readVerifiedRegularArtifactFile(
+      artifactDir,
+      "yurucommu-worker.js",
+      MAX_FILE_BYTES,
+      "built yurucommu-worker.js",
     );
     const workerManifestSha = bytesDigest(workerManifestBytes);
     const schemaManifestSha = bytesDigest(schemaManifestBytes);

@@ -13,7 +13,15 @@ Edit `deploy/docker/.env` and set all required values:
 - `ENCRYPTION_KEY`: 64 hex characters (`openssl rand -hex 32`)
 - `YURUCOMMU_SESSION_HASH_SALT`: high-entropy secret (`openssl rand -hex 32`); keep unchanged across upgrades
 - One authentication method: uncomment and set `AUTH_PASSWORD_HASH` (PBKDF2 `salt:hash` or strong one-time bootstrap secret) **or** configure `OIDC_ISSUER_URL` + `OIDC_CLIENT_ID` (and optional `OIDC_CLIENT_SECRET` / `OIDC_OWNER_SUB`)
-- `APP_URL`: public URL without a trailing slash (use `https://...` behind a TLS reverse proxy and set `TAKOS_TRUST_PROXY=true`)
+- `APP_URL`: public URL without a trailing slash (use `https://...` behind a TLS reverse proxy and configure `TAKOS_TRUST_PROXY`)
+
+### Reverse Proxy Modes (`TAKOS_TRUST_PROXY`)
+
+Set `TAKOS_TRUST_PROXY` to match your exact ingress topology so rate limiting and login lockout use the real client IP and cannot be spoofed via client-supplied `X-Forwarded-For` headers:
+
+- `false` (default): Direct connections only. Proxy IP headers (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) are stripped and the TCP socket peer address is used.
+- `true` (or `generic` / `xff`): Single-hop trusted reverse proxy (for example nginx with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy, Envoy, HAProxy, or AWS ALB). Uses the **rightmost** valid IP in `X-Forwarded-For` (discarding any client-spoofed leftmost entries), falling back to `X-Real-IP` only when `X-Forwarded-For` is absent.
+- `cf` (or `cloudflare`): Behind Cloudflare Proxy or Cloudflare Tunnel (including `Cloudflare -> nginx -> Docker`). Trusts **only** `CF-Connecting-IP` and strips `X-Forwarded-For` / `X-Real-IP`. Make sure the container is not directly reachable from untrusted networks bypassing Cloudflare.
 
 Both Compose and `deploy/docker/server.ts` fail closed if `ENCRYPTION_KEY`, `YURUCOMMU_SESSION_HASH_SALT`, or an authentication method is missing or invalid.
 

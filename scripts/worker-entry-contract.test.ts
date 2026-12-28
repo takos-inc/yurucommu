@@ -237,6 +237,9 @@ describe("managed bootstrap authentication", () => {
     expect(moduleSource).not.toContain(
       'resource "random_id" "bootstrap_auth_token"',
     );
+    expect(moduleSource).not.toContain('resource "random_id" "encryption_key"');
+    expect(moduleSource).not.toContain('resource "random_id"');
+    expect(moduleSource).toContain('local.provided_encryption_key != ""');
     expect(moduleSource).toContain(
       'local.provided_auth_password_hash != "" || local.has_takosumi_accounts_oidc',
     );
@@ -1414,5 +1417,131 @@ describe("embedded asset lookup", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/plain");
     expect(await response.text()).toBe("external asset");
+  });
+
+  test("preserves restrictive Permissions-Policy and enforces sandboxed CSP on all /hosted/* responses", async () => {
+    const { fetch } = await loadWorker();
+    const objects = new Map<string, { body: string; contentType: string }>([
+      [
+        "hosted/sub1/demo/index.html",
+        {
+          body: "<!doctype html><html><body>hosted</body></html>",
+          contentType: "text/html; charset=utf-8",
+        },
+      ],
+      [
+        "hosted/sub1/demo/exploit.xml",
+        {
+          body: '<?xml version="1.0"?><x xmlns="http://www.w3.org/1999/xhtml"><script src="app.js"/></x>',
+          contentType: "application/xml",
+        },
+      ],
+      [
+        "hosted/sub1/demo/feed.xml",
+        {
+          body: "<feed/>",
+          contentType: "text/xml; charset=utf-8",
+        },
+      ],
+      [
+        "hosted/sub1/demo/app.js",
+        {
+          body: "console.log('hosted');",
+          contentType: "application/javascript; charset=utf-8",
+        },
+      ],
+    ]);
+
+    const media = {
+      async get(key: string) {
+        const entry = objects.get(key);
+        if (!entry) return null;
+        const bytes = new TextEncoder().encode(entry.body);
+        return {
+          key,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: entry.contentType },
+          httpEtag: `"etag-${key}"`,
+          etag: `etag-${key}`,
+          size: bytes.byteLength,
+        };
+      },
+      async head() {
+        return null;
+      },
+      async put() {
+        return {};
+      },
+      async delete() {},
+      async list() {
+        return { objects: [], truncated: false };
+      },
+      async createMultipartUpload() {
+        return {};
+      },
+      resumeMultipartUpload() {
+        return {};
+      },
+    };
+
+    const workerEnv = { ...env(), MEDIA: media };
+    const expectedHostedPermissions =
+      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), display-capture=()";
+
+    // Positive control: main app still grants QR camera without microphone.
+    const mainRes = await fetch(
+      new Request(`${origin}/`, { headers: { accept: "text/html" } }),
+      workerEnv,
+      {},
+    );
+    expect(mainRes.status).toBe(200);
+    expect(mainRes.headers.get("permissions-policy")).toBe(
+      "camera=(self), microphone=(), geolocation=()",
+    );
+
+    // Positive control: hosted HTML keeps core's sandboxed document CSP and
+    // restrictive hosted Permissions-Policy without camera=(self).
+    const htmlRes = await fetch(
+      new Request(`${origin}/hosted/sub1/demo/index.html`),
+      workerEnv,
+      {},
+    );
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("permissions-policy")).toBe(
+      expectedHostedPermissions,
+    );
+    const htmlCsp = htmlRes.headers.get("content-security-policy") ?? "";
+    expect(htmlCsp).toContain("sandbox allow-scripts allow-downloads");
+    expect(htmlCsp).not.toContain("allow-same-origin");
+
+    // Security regression: XML and non-HTML /hosted/* responses must NEVER fall
+    // back to the main app's non-sandboxed CSP or widen Permissions-Policy.
+    for (const hostedPath of [
+      "/hosted/sub1/demo/exploit.xml",
+      "/hosted/sub1/demo/feed.xml",
+      "/hosted/sub1/demo/app.js",
+      "/hosted/sub1/demo/missing.xml",
+    ]) {
+      const res = await fetch(
+        new Request(`${origin}${hostedPath}`),
+        workerEnv,
+        {},
+      );
+      expect(res.headers.get("permissions-policy"), hostedPath).toBe(
+        expectedHostedPermissions,
+      );
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp, hostedPath).toMatch(/(?:^|;\s*)sandbox(?:\s|;|$)/iu);
+      expect(csp, hostedPath).not.toContain("allow-same-origin");
+      expect(csp, hostedPath).not.toContain("cloudflareinsights.com");
+      expect(res.headers.get("x-content-type-options"), hostedPath).toBe(
+        "nosniff",
+      );
+    }
   });
 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import { getDbSQLite, type Env } from "@takosjp/yurucommu-core/server";
 import { PRODUCT_WIRE_IDENTITY } from "../../src/product-identity.ts";
 import {
+  applyYurucommuResponsePolicy,
   MEMORY_KV_MAX_ENTRIES,
   MEMORY_KV_MAX_ENTRY_BYTES,
   MEMORY_KV_MAX_TOTAL_BYTES,
@@ -15,7 +16,9 @@ import {
   createYurucommuDockerApp,
   DEV_SESSION_HASH_SALT,
   type DockerExecutionContext,
+  normalizeValidIp,
   runMigrations,
+  sanitizeProxyClientIpRequest,
   validateDockerStartupConfig,
 } from "./server.ts";
 
@@ -115,7 +118,7 @@ describe("createMemoryKvStore", () => {
     const overEntryLimit = createMemoryKvStore();
     await expect(
       overEntryLimit.put("large", "x".repeat(MEMORY_KV_MAX_ENTRY_BYTES + 1)),
-    ).rejects.toThrow("in-memory KV entry exceeds the value size limit");
+    ).rejects.toThrow("KV value exceeds the value size limit");
     expect(await overEntryLimit.get("large")).toBeNull();
 
     const overTotalLimit = createMemoryKvStore();
@@ -443,5 +446,350 @@ describe("Yurucommu Docker app policy, identity, and migrations", () => {
     expect(stderr).toContain("ENCRYPTION_KEY");
     expect(stderr).toContain("YURUCOMMU_SESSION_HASH_SALT");
     expect(stderr).toContain("authentication method");
+  });
+});
+
+describe("createMemoryKvStore (bounded LRU, byte cap, and active expiry sweep)", () => {
+  test("reclaims expired entries on write-time sweep without reading them and preserves live entries", async () => {
+    let clockMs = 1_000_000;
+    const kv = createMemoryKvStore({
+      maxEntries: 5,
+      maxTotalBytes: 4096,
+      sweepIntervalMs: 0,
+      nowMs: () => clockMs,
+    });
+
+    await kv.put("expired-1", "v1", { expirationTtl: 10 });
+    await kv.put("expired-2", "v2", { expirationTtl: 10 });
+    await kv.put("live-1", "v3", { expirationTtl: 300 });
+
+    // Advance past short TTL without ever calling get() on expired keys.
+    clockMs += 20_000;
+
+    await kv.put("live-2", "v4", { expirationTtl: 300 });
+    await kv.put("live-3", "v5", { expirationTtl: 300 });
+    await kv.put("live-4", "v6", { expirationTtl: 300 });
+    await kv.put("live-5", "v7", { expirationTtl: 300 });
+
+    // Expired entries were swept so all 5 live entries fit within maxEntries=5.
+    const listed = await kv.list();
+    expect(listed.keys.map((entry) => entry.name)).toEqual([
+      "live-1",
+      "live-2",
+      "live-3",
+      "live-4",
+      "live-5",
+    ]);
+    expect(await kv.get("live-1")).toBe("v3");
+    expect(await kv.get("expired-1")).toBeNull();
+  });
+
+  test("reclaims expired entries via periodic timer sweep without further reads or writes", async () => {
+    let clockMs = 1_000_000;
+    const kv = createMemoryKvStore({
+      maxEntries: 10,
+      sweepIntervalMs: 15,
+      nowMs: () => clockMs,
+    });
+
+    await kv.put("ephemeral", "payload", { expirationTtl: 1 });
+    clockMs += 5_000;
+    await Bun.sleep(45);
+
+    expect(await kv.get("ephemeral")).toBeNull();
+    expect((await kv.list()).keys).toEqual([]);
+  });
+
+  test("enforces maxEntries with LRU eviction and refreshes recency on get()", async () => {
+    const kv = createMemoryKvStore({
+      maxEntries: 3,
+      maxTotalBytes: 10_000,
+      sweepIntervalMs: 0,
+      evictLiveOnLimit: true,
+    });
+
+    await kv.put("k1", "1");
+    await kv.put("k2", "2");
+    await kv.put("k3", "3");
+    // Touch k1 so k2 becomes the least-recently-used key.
+    expect(await kv.get("k1")).toBe("1");
+    await kv.put("k4", "4");
+
+    expect(await kv.get("k2")).toBeNull();
+    expect(await kv.get("k1")).toBe("1");
+    expect(await kv.get("k3")).toBe("3");
+    expect(await kv.get("k4")).toBe("4");
+  });
+
+  test("enforces maxTotalBytes and rejects oversized keys, values, and streams", async () => {
+    const kv = createMemoryKvStore({
+      maxEntries: 100,
+      maxTotalBytes: 64,
+      maxKeyBytes: 16,
+      maxValueBytes: 32,
+      sweepIntervalMs: 0,
+      evictLiveOnLimit: true,
+    });
+
+    await kv.put("a", "x".repeat(25)); // 26 bytes
+    await kv.put("b", "y".repeat(25)); // 52 bytes total
+    await kv.put("c", "z".repeat(25)); // exceeds 64 -> evicts "a"
+
+    expect(await kv.get("a")).toBeNull();
+    expect(await kv.get("b")).toBe("y".repeat(25));
+    expect(await kv.get("c")).toBe("z".repeat(25));
+
+    await expect(kv.put("k".repeat(17), "ok")).rejects.toThrow(/KV key/);
+    await expect(kv.put("ok", "v".repeat(33))).rejects.toThrow(/KV value/);
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(20));
+        controller.enqueue(new Uint8Array(20));
+        controller.close();
+      },
+    });
+    await expect(kv.put("stream", oversizedStream)).rejects.toThrow(/KV value/);
+  });
+});
+
+describe("Docker reverse-proxy IP sanitization and /hosted/* security policy", () => {
+  test("sanitizeProxyClientIpRequest strips spoofed leftmost XFF and enforces proxy trust modes", () => {
+    expect(normalizeValidIp("::ffff:203.0.113.5")).toBe("203.0.113.5");
+    expect(normalizeValidIp("2001:DB8::1")).toBe("2001:db8::1");
+    expect(normalizeValidIp("a:".repeat(100))).toBeNull();
+
+    // Direct mode (TAKOS_TRUST_PROXY=false): strip all proxy IP headers.
+    const directReq = sanitizeProxyClientIpRequest(
+      new Request("https://social.example.test/api/auth/login", {
+        headers: {
+          "x-forwarded-for": "198.51.100.1, 203.0.113.5",
+          "x-real-ip": "198.51.100.2",
+          "cf-connecting-ip": "198.51.100.3",
+        },
+      }),
+      "false",
+    );
+    expect(directReq.headers.get("x-forwarded-for")).toBeNull();
+    expect(directReq.headers.get("x-real-ip")).toBeNull();
+    expect(directReq.headers.get("cf-connecting-ip")).toBeNull();
+
+    // Single-hop proxy mode (true/generic/xff): extract rightmost hop only.
+    for (const mode of ["true", "1", "generic", "xff"]) {
+      const proxied = sanitizeProxyClientIpRequest(
+        new Request("https://social.example.test/api/auth/login", {
+          headers: {
+            "x-forwarded-for": "198.51.100.9, 10.0.0.1, 203.0.113.42",
+            "x-real-ip": "198.51.100.88",
+            "cf-connecting-ip": "198.51.100.99",
+          },
+        }),
+        mode,
+      );
+      expect(proxied.headers.get("x-forwarded-for"), mode).toBe("203.0.113.42");
+      expect(proxied.headers.get("x-real-ip"), mode).toBeNull();
+      expect(proxied.headers.get("cf-connecting-ip"), mode).toBeNull();
+    }
+
+    // Malformed rightmost XFF fails closed instead of falling back to spoofed leftmost IP.
+    const badRightmost = sanitizeProxyClientIpRequest(
+      new Request("https://social.example.test/api/auth/login", {
+        headers: {
+          "x-forwarded-for": `198.51.100.9, ${"a:".repeat(80)}`,
+        },
+      }),
+      "true",
+    );
+    expect(badRightmost.headers.get("x-forwarded-for")).toBeNull();
+
+    // Absent XFF falls back to validated X-Real-IP.
+    const realIpOnly = sanitizeProxyClientIpRequest(
+      new Request("https://social.example.test/api/auth/login", {
+        headers: { "x-real-ip": "::ffff:203.0.113.77" },
+      }),
+      "true",
+    );
+    expect(realIpOnly.headers.get("x-forwarded-for")).toBe("203.0.113.77");
+
+    // Cloudflare mode trusts ONLY CF-Connecting-IP and strips XFF/X-Real-IP.
+    const cfReq = sanitizeProxyClientIpRequest(
+      new Request("https://social.example.test/api/auth/login", {
+        headers: {
+          "cf-connecting-ip": "203.0.113.55",
+          "x-forwarded-for": "198.51.100.1, 10.0.0.2",
+          "x-real-ip": "198.51.100.2",
+        },
+      }),
+      "cf",
+    );
+    expect(cfReq.headers.get("cf-connecting-ip")).toBe("203.0.113.55");
+    expect(cfReq.headers.get("x-forwarded-for")).toBeNull();
+    expect(cfReq.headers.get("x-real-ip")).toBeNull();
+
+    const cfMissing = sanitizeProxyClientIpRequest(
+      new Request("https://social.example.test/api/auth/login", {
+        headers: { "x-forwarded-for": "198.51.100.1" },
+      }),
+      "cf",
+    );
+    expect(cfMissing.headers.get("cf-connecting-ip")).toBeNull();
+    expect(cfMissing.headers.get("x-forwarded-for")).toBeNull();
+  });
+
+  test("blocks leftmost XFF login lockout bypass and enforces /hosted/* CSP and Permissions-Policy end-to-end", async () => {
+    const root = await makeTempDir("yurucommu-sec-app-");
+    const distDir = path.join(root, "dist");
+    const storageDir = path.join(root, "storage");
+    const dbPath = path.join(root, "test.db");
+    const migrationsDir = path.resolve(
+      import.meta.dir,
+      "../../node_modules/@takosjp/yurucommu-core/migrations",
+    );
+    await mkdir(distDir, { recursive: true });
+    await writeFile(
+      path.join(distDir, "index.html"),
+      "<!doctype html><html><body>yurucommu</body></html>",
+    );
+    await runMigrations(dbPath, migrationsDir);
+
+    const media = await createSafeLocalStorage(storageDir);
+    await media.put(
+      "hosted/sub1/demo/index.html",
+      "<!doctype html><html><body>hosted</body></html>",
+      { contentType: "text/html; charset=utf-8" },
+    );
+    await media.put(
+      "hosted/sub1/demo/exploit.xml",
+      '<?xml version="1.0"?><x xmlns="http://www.w3.org/1999/xhtml"><script src="app.js"/></x>',
+      { contentType: "application/xml" },
+    );
+    await media.put("hosted/sub1/demo/feed.xml", "<feed/>", {
+      contentType: "text/xml; charset=utf-8",
+    });
+    await media.put("hosted/sub1/demo/app.js", "console.log(1);", {
+      contentType: "application/javascript; charset=utf-8",
+    });
+
+    const app = createYurucommuDockerApp();
+    const env = {
+      DB_INSTANCE: await getDbSQLite(dbPath),
+      MEDIA: media,
+      KV: createMemoryKvStore({ sweepIntervalMs: 0 }),
+      ASSETS: createSafeStaticAssets(distDir),
+      APP_URL: "https://social.example.test",
+      ENCRYPTION_KEY: VALID_HEX_64,
+      YURUCOMMU_SESSION_HASH_SALT: VALID_SALT,
+      AUTH_PASSWORD_HASH: "bootstrap-secret-value",
+      TAKOS_TRUST_PROXY: "true",
+    } as Env;
+
+    const ctx: DockerExecutionContext = {
+      waitUntil() {},
+      passThroughOnException() {},
+      props: { socketIp: "::ffff:127.0.0.1" },
+    };
+
+    // 1. Hosted responses preserve restrictive Permissions-Policy and ALWAYS
+    //    enforce a sandboxed CSP without allow-same-origin, including XML.
+    const expectedHostedPermissions =
+      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), display-capture=()";
+
+    const hostedHtml = await app.fetch(
+      new Request("https://social.example.test/hosted/sub1/demo/index.html"),
+      env,
+      ctx,
+    );
+    expect(hostedHtml.status).toBe(200);
+    expect(hostedHtml.headers.get("permissions-policy")).toBe(
+      expectedHostedPermissions,
+    );
+    const hostedHtmlCsp =
+      hostedHtml.headers.get("content-security-policy") ?? "";
+    expect(hostedHtmlCsp).toContain("sandbox allow-scripts allow-downloads");
+    expect(hostedHtmlCsp).not.toContain("allow-same-origin");
+
+    for (const hostedPath of [
+      "/hosted/sub1/demo/exploit.xml",
+      "/hosted/sub1/demo/feed.xml",
+      "/hosted/sub1/demo/app.js",
+    ]) {
+      const res = await app.fetch(
+        new Request(`https://social.example.test${hostedPath}`),
+        env,
+        ctx,
+      );
+      expect(res.status, hostedPath).toBe(200);
+      expect(res.headers.get("permissions-policy"), hostedPath).toBe(
+        expectedHostedPermissions,
+      );
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp, hostedPath).toMatch(/(?:^|;\s*)sandbox(?:\s|;|$)/iu);
+      expect(csp, hostedPath).not.toContain("allow-same-origin");
+      expect(csp, hostedPath).not.toContain("cloudflareinsights.com");
+      expect(res.headers.get("x-content-type-options"), hostedPath).toBe(
+        "nosniff",
+      );
+    }
+
+    // 2. Direct helper call with an already-restrictive Permissions-Policy does
+    //    not widen it even without a Request argument.
+    const preserved = applyYurucommuResponsePolicy(
+      new Response("ok", {
+        headers: { "Permissions-Policy": expectedHostedPermissions },
+      }),
+    );
+    expect(preserved.headers.get("permissions-policy")).toBe(
+      expectedHostedPermissions,
+    );
+
+    // 3. Rotating client-spoofed leftmost X-Forwarded-For behind an appending
+    //    proxy cannot defeat password login lockout on the real client IP.
+    //    LOGIN_LOCKOUT_CONFIG locks on the 5th failed attempt.
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      const res = await app.fetch(
+        new Request("https://social.example.test/api/auth/mobile/login", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": `198.51.100.${attempt}, 203.0.113.42`,
+            "x-real-ip": `198.51.100.${attempt + 50}`,
+          },
+          body: JSON.stringify({ password: "wrong-password" }),
+        }),
+        env,
+        ctx,
+      );
+      expect(res.status, `attempt ${attempt}`).toBe(401);
+    }
+
+    for (const attempt of [5, 6]) {
+      const lockedRes = await app.fetch(
+        new Request("https://social.example.test/api/auth/mobile/login", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": `198.51.100.${attempt + 90}, 203.0.113.42`,
+          },
+          body: JSON.stringify({ password: "wrong-password" }),
+        }),
+        env,
+        ctx,
+      );
+      expect(lockedRes.status, `locked attempt ${attempt}`).toBe(429);
+    }
+
+    // Positive control: a different real client IP is NOT locked out.
+    const otherClientRes = await app.fetch(
+      new Request("https://social.example.test/api/auth/mobile/login", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "198.51.100.1, 203.0.113.99",
+        },
+        body: JSON.stringify({ password: "wrong-password" }),
+      }),
+      env,
+      ctx,
+    );
+    expect(otherClientRes.status).toBe(401);
   });
 });

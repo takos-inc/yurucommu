@@ -40,6 +40,61 @@ type DeliveryMessage = DeliveryQueueMessageV1 | DeliveryDlqMessageV1;
 // MessageBatch (ack/ackAll) or the edge.queue facade batch (acknowledgeAll).
 type DeliveryEvent = MessageBatch<DeliveryMessage> | EdgeQueueBatch;
 
+const PRODUCT_BROWSER_MEDIA_PERMISSIONS_POLICY =
+  "camera=(self), microphone=(), geolocation=()";
+const HOSTED_APP_PERMISSIONS_POLICY = [
+  "camera=()",
+  "microphone=()",
+  "geolocation=()",
+  "payment=()",
+  "usb=()",
+  "serial=()",
+  "display-capture=()",
+].join(", ");
+const HOSTED_APP_FALLBACK_CSP = [
+  "sandbox",
+  "default-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+function isHostedAppRequest(request: Request): boolean {
+  try {
+    const rawPath = new URL(request.url).pathname;
+    let decodedPath = rawPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      // Fall back to raw pathname when percent-encoding is malformed.
+    }
+    const normalized = decodedPath.replace(/^\/+/u, "/");
+    return normalized === "/hosted" || normalized.startsWith("/hosted/");
+  } catch {
+    return false;
+  }
+}
+
+function hasSafeHostedSandboxCsp(csp: string | null): boolean {
+  if (!csp) return false;
+  let hasSandboxDirective = false;
+  for (const policy of csp.split(",")) {
+    for (const rawDirective of policy.split(";")) {
+      const directive = rawDirective.trim();
+      if (!directive) continue;
+      const tokens = directive.toLowerCase().split(/\s+/u);
+      if (tokens[0] === "sandbox") {
+        if (tokens.includes("allow-same-origin")) {
+          return false;
+        }
+        hasSandboxDirective = true;
+      }
+    }
+  }
+  return hasSandboxDirective;
+}
+
 // Called once at module initialization by either generated profile. The build
 // serializes only assets and migrations; runtime policy lives in this module.
 export function createYurucommuWorkerEntry<
@@ -63,13 +118,29 @@ export function createYurucommuWorkerEntry<
     await runYurucommuRetention(runtimeEnv as Env);
   }
 
-  function applyProductBrowserMediaPolicy(response: Response): Response {
+  function applyProductBrowserMediaPolicy(
+    response: Response,
+    request: Request,
+  ): Response {
     if (response.status === 101) return response;
     const headers = new Headers(response.headers);
-    headers.set(
-      "Permissions-Policy",
-      "camera=(self), microphone=(), geolocation=()",
-    );
+    if (isHostedAppRequest(request)) {
+      // Preserve/enforce hosted-app isolation: never widen camera or drop
+      // explicit denials, and ensure every /hosted/* response carries a
+      // sandboxed CSP without allow-same-origin regardless of Content-Type.
+      headers.set("Permissions-Policy", HOSTED_APP_PERMISSIONS_POLICY);
+      if (!hasSafeHostedSandboxCsp(headers.get("Content-Security-Policy"))) {
+        headers.set("Content-Security-Policy", HOSTED_APP_FALLBACK_CSP);
+      }
+      if (!headers.has("X-Content-Type-Options")) {
+        headers.set("X-Content-Type-Options", "nosniff");
+      }
+    } else if (!headers.has("Permissions-Policy")) {
+      headers.set(
+        "Permissions-Policy",
+        PRODUCT_BROWSER_MEDIA_PERMISSIONS_POLICY,
+      );
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -101,6 +172,7 @@ export function createYurucommuWorkerEntry<
         : { ...bindings, ASSETS: embeddedAssetsFetcher };
       return applyProductBrowserMediaPolicy(
         await backendApp.fetch(request, runtimeEnv as Env, ctx),
+        request,
       );
     },
 
