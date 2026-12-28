@@ -8,7 +8,6 @@ import { join } from "node:path";
 import {
   assertPublicHttpsArtifactUrl,
   EDGE_V2_ARTIFACT_FORM_URLS,
-  EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
   prepareTakoformEdgeV2Publication,
 } from "./prepare-takoform-edge-v2-artifacts.ts";
 import { takoformV2Migrations } from "./prepare-takoform-v2-artifacts.ts";
@@ -18,14 +17,35 @@ const schemaPath = new URL(
   import.meta.url,
 );
 
+const edgeArtifactDir = new URL(
+  "../deploy/takoform-edge-v2/artifacts/",
+  import.meta.url,
+);
+
+const publishedWorker = JSON.parse(
+  await readFile(new URL("worker-manifest.json", edgeArtifactDir), "utf8"),
+);
+const payloadUrl = new URL(publishedWorker.files[0].url);
+const payloadBase = new URL(".", payloadUrl).href;
+
+test("rejects a branch name before producing a release manifest", async () => {
+  const root = await mkdtemp(join(tmpdir(), "edge-v2-branch-"));
+  try {
+    await expect(
+      prepareTakoformEdgeV2Publication(
+        join(root, "output"),
+        "https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/",
+      ),
+    ).rejects.toThrow("immutable commit");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rejects non-public or redirect-unsafe artifact URLs per Edge 2.0.0 rules", () => {
   expect(
-    assertPublicHttpsArtifactUrl(
-      "https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/worker-manifest.json",
-    ).href,
-  ).toBe(
-    "https://raw.githubusercontent.com/takos-inc/yurucommu/main/deploy/takoform-edge-v2/artifacts/worker-manifest.json",
-  );
+    assertPublicHttpsArtifactUrl(`${payloadBase}worker-manifest.json`).href,
+  ).toBe(`${payloadBase}worker-manifest.json`);
 
   for (const invalid of [
     "http://yurucommu.com/worker-manifest.json",
@@ -60,7 +80,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     );
     const result = await prepareTakoformEdgeV2Publication(
       output,
-      EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
+      payloadBase,
       new URL(`file://${workerFixture}`),
       schemaPath,
     );
@@ -98,7 +118,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     expect(workerManifest.files).toHaveLength(1);
     expect(workerManifest.files[0]).toEqual({
       path: "yurucommu-worker.js",
-      url: `${EDGE_V2_DEFAULT_ARTIFACT_BASE_URL}yurucommu-worker.js`,
+      url: `${payloadBase}yurucommu-worker.js`,
       sha256: createHash("sha256")
         .update(await readFile(workerFixture))
         .digest("hex"),
@@ -135,6 +155,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
         import.meta.url,
       ),
     );
+    expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(true);
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
     );
@@ -157,7 +178,7 @@ test("rejects worker bundles with BOM or proprietary cloudflare:* imports", asyn
     await expect(
       prepareTakoformEdgeV2Publication(
         join(scratch, "out-bom"),
-        EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
+        payloadBase,
         new URL(`file://${bomWorker}`),
         schemaPath,
       ),
@@ -172,7 +193,7 @@ test("rejects worker bundles with BOM or proprietary cloudflare:* imports", asyn
     await expect(
       prepareTakoformEdgeV2Publication(
         join(scratch, "out-cf"),
-        EDGE_V2_DEFAULT_ARTIFACT_BASE_URL,
+        payloadBase,
         new URL(`file://${cfImportWorker}`),
         schemaPath,
       ),

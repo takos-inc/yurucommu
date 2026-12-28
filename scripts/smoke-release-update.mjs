@@ -1223,7 +1223,7 @@ async function runDedicated(root, bundle, config, oldPath, newPath, context) {
       lane + "-primary",
     );
     // The old 29-schema backup stays closed and untouched. Restore the candidate
-    // from a separate byte-exact snapshot of the fully migrated 35-schema store.
+    // from a separate byte-exact snapshot of the fully migrated store.
     const candidateClone = context.migrating
       ? cloneClosedStores(paths, join(root, lane + "-migrated-closed-clone"))
       : cloned;
@@ -1407,6 +1407,30 @@ async function runDedicated(root, bundle, config, oldPath, newPath, context) {
     await disposeBestEffort(cloneMf, newMf, oldMf);
   }
 }
+// Test stores only. The old Worker's signed login and owner row must be
+// checked before using its original deployment issuer for these copies.
+async function fixtureIssuer(db) {
+  return (
+    await db
+      .prepare("SELECT issuer FROM takosumi_oidc_issuer WHERE slot = 1")
+      .first()
+  )?.issuer;
+}
+
+async function bindFixtureIssuer(db, value, label) {
+  need((await fixtureIssuer(db)) === undefined, label + "-empty");
+  const result = await db
+    .prepare(
+      "INSERT INTO takosumi_oidc_issuer(slot, issuer) VALUES (1, ?) ON CONFLICT(slot) DO NOTHING",
+    )
+    .bind(value)
+    .run();
+  need(
+    result.success && (await fixtureIssuer(db)) === value,
+    label + "-readback",
+  );
+}
+
 async function runOidc(
   root,
   bundle,
@@ -1434,7 +1458,34 @@ async function runOidc(
   const owner = ORIGIN + "/ap/users/update_owner";
   const content = "Synthetic OIDC encrypted-token update fixture";
   const checks = [];
-  let oldMf, newMf, rollbackMf, cloneMf;
+  const issuerBinding = context.current.entries.some(
+    (entry) => entry.name === "0042_takosumi_oidc_issuer.sql",
+  );
+  async function assertRefusal(mf, db, label, error, options = {}) {
+    const before = await snapshot(db);
+    const prior = issuer.evidence();
+    const { callback } = await issuer.attempt(mf, fetchPath, options);
+    need(
+      callback.status === 302 &&
+        callback.headers.get("location") === "/?error=" + error &&
+        !callback.headers
+          .getSetCookie()
+          .some((value) => value.startsWith("session=")),
+      label + "-refused-without-session-cookie",
+    );
+    await callback.body?.cancel();
+    const after = await snapshot(db);
+    const counts = issuer.evidence();
+    need(
+      after.dataSha === before.dataSha &&
+        after.sessionsSha === before.sessionsSha &&
+        after.schemaSha === before.schemaSha &&
+        counts.token === prior.token + 1 &&
+        counts.userinfo === prior.userinfo + 1,
+      label + "-verified-token-with-no-auth-write",
+    );
+  }
+  let oldMf, newMf, rollbackMf, cloneMf, wrongMf;
   let fixture;
   async function verifyIdentity(mf, cookie, check) {
     const result = await jsonRequest(mf, "/api/auth/me", cookie, check);
@@ -1555,6 +1606,14 @@ async function runOidc(
         ownerRows[0].takos_user_id === "takos:update_owner",
       lane + "-one-pinned-human-owner",
     );
+    const priorIssuer = issuer.bindings.OIDC_ISSUER_URL;
+    need(
+      issuer.evidence().logins === 1 &&
+        typeof priorIssuer === "string" &&
+        priorIssuer.startsWith("https://") &&
+        hash(readFileSync(oldPath)) === OLD_SHA,
+      lane + "-verified-old-owner-issuer-and-deployment",
+    );
     const form = new FormData();
     form.set("file", new File([PNG], "oidc-update.png", { type: "image/png" }));
     const uploadResponse = await fetchPath(oldMf, "/api/media/upload", {
@@ -1660,6 +1719,45 @@ async function runOidc(
       : cloned;
     const restoredExpected = expected;
 
+    if (issuerBinding) {
+      currentCheck = lane + "-different-issuer-clone";
+      const mismatch = cloneClosedStores(
+        candidateClone.paths,
+        join(root, lane + "-different-issuer-closed-clone"),
+      );
+      wrongMf = nativeWorker(
+        newPath,
+        mismatch.paths,
+        ids,
+        config,
+        candidateSalt,
+        issuer,
+      );
+      await wrongMf.ready;
+      const wrong = await handles(wrongMf);
+      await assertLedger(
+        wrong.db,
+        context.current,
+        lane + "-different-issuer-reopen",
+      );
+      const wrongIssuer = "https://other-issuer.yurucommu.invalid";
+      need(wrongIssuer !== priorIssuer, lane + "-different-issuer-setup");
+      await bindFixtureIssuer(wrong.db, wrongIssuer, currentCheck);
+      await assertRefusal(
+        wrongMf,
+        wrong.db,
+        currentCheck,
+        "oidc_issuer_unavailable",
+      );
+      need(
+        (await fixtureIssuer(wrong.db)) === wrongIssuer,
+        lane + "-different-issuer-unchanged",
+      );
+      await dispose(wrongMf);
+      wrongMf = undefined;
+      checks.push("different-issuer-on-independent-closed-clone-refused");
+    }
+
     currentCheck = lane + "-candidate-existing-stores";
     newMf = nativeWorker(newPath, paths, ids, config, candidateSalt, issuer);
     await newMf.ready;
@@ -1667,6 +1765,39 @@ async function runOidc(
     if (context.migrating)
       await assertLedger(next.db, context.current, lane + "-candidate-reopen");
     await oldCookieState(newMf, next, old, expected, lane + "-candidate");
+    // 0042 is additive. An old database with Takosumi subjects must not
+    // infer its issuer from the next login, owner pin, or new config. This
+    // synthetic issuer was observed on the pinned old worker and owner above.
+    if (issuerBinding) {
+      currentCheck = lane + "-candidate-issuer-registration";
+      need(
+        (await fixtureIssuer(next.db)) === undefined,
+        lane + "-unbound-before-registration",
+      );
+      await assertRefusal(
+        newMf,
+        next.db,
+        currentCheck,
+        "oidc_issuer_unavailable",
+      );
+      const value = priorIssuer.replace(/\/+$/, "");
+      await bindFixtureIssuer(next.db, value, currentCheck);
+      await assertRefusal(
+        newMf,
+        next.db,
+        lane + "-foreign-subject",
+        "actor_creation_failed",
+        { tokenSubject: "unrelated_subject" },
+      );
+      need(
+        (await fixtureIssuer(next.db)) === value,
+        lane + "-issuer-unchanged",
+      );
+      checks.push(
+        "old-deployment-owner-and-issuer-verified-before-parameterized-0042-binding",
+        "unbound-and-foreign-subject-callbacks-refused-without-session-write",
+      );
+    }
     await kvAssert(next.kv, sentinel, lane + "-candidate");
     checks.push(
       "candidate-preserves-every-old-session-and-encrypted-token-column",
@@ -1798,6 +1929,14 @@ async function runOidc(
       restoredExpected,
       lane + "-restored",
     );
+    if (issuerBinding) {
+      await bindFixtureIssuer(
+        restored.db,
+        priorIssuer.replace(/\/+$/, ""),
+        lane + "-restored-issuer",
+      );
+      checks.push("closed-restore-rebinds-only-verified-prior-issuer");
+    }
     if (firstAddition) {
       const recovery = await issuer.login(
         cloneMf,
@@ -1871,7 +2010,7 @@ async function runOidc(
         ? {
             migratedSchemaSha256: "sha256:" + expected.schemaSha,
             rollbackScope:
-              "old 29-schema closed backup verified with old Worker; candidate 35-schema code rollback to old Worker is not claimed",
+              "old 29-schema closed backup verified with old Worker; the old Worker was not used with the new schema",
           }
         : {}),
       encryptionKey: "same synthetic key preserved; value omitted",
@@ -1884,7 +2023,7 @@ async function runOidc(
       checks,
     };
   } finally {
-    await disposeBestEffort(cloneMf, rollbackMf, newMf, oldMf);
+    await disposeBestEffort(wrongMf, cloneMf, rollbackMf, newMf, oldMf);
   }
 }
 async function runLegacy(root, bundle, config, oldPath, newPath, context) {
@@ -2322,13 +2461,13 @@ async function run() {
           ? "legacy-and-current-schema-entry-digests-validated-separately"
           : "schema-entry-digests-validated-and-applied-only-to-fresh-local-stores",
         schema.migrating
-          ? "public-core-runner-applies-six-pending-migrations-after-closed-writers-and-preserves-selected-fixture-records"
+          ? "locked-core-runner-applies-all-pending-migrations-after-closed-writers-and-preserves-selected-fixture-records"
           : "candidate-opens-existing-native-persistent-stores-without-migration",
         "dedicated-salt-cookie-continuity-and-restored-snapshot",
         "fallback-salt-transition-requires-password-relogin-without-row-rewrite",
         "missing-blank-and-public-fallback-salts-refused-before-owner-or-session-writes",
         schema.migrating
-          ? "synthetic-oidc-encrypted-token-update-reauth-old29-backup-and-closed35-restore"
+          ? "synthetic-oidc-encrypted-token-update-reauth-old29-backup-and-migrated-store-restore"
           : "synthetic-oidc-encrypted-access-refresh-token-update-reauth-rollback-and-closed-restore",
       ],
     };

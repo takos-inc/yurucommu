@@ -74,5 +74,19 @@ jobs:
             --output "$RUNNER_TEMP/yurucommu-v2.2.0-worker.js"
           bun run smoke:release-update -- "$RUNNER_TEMP/yurucommu-v2.2.0-worker.js" dist/yurucommu-worker.js \
             > "$RUNNER_TEMP/yurucommu-update-result.json"
-          bun -e 'const result = await Bun.file(Bun.argv.at(-1)).json(); if (result.kind !== "yurucommu.native-session-update-continuity@v1" || result.status !== "PASSED" || result.oidcLanes?.length !== 2 || result.oidcLanes.some(lane => lane.issuer.blocked !== 0 || lane.checks.length !== 12)) throw new Error("Native password/OIDC update result missing or failed"); console.log(JSON.stringify(result));' \
-            "$RUNNER_TEMP/yurucommu-update-result.json"
+          bun -e '
+            const result = await Bun.file(Bun.argv.at(-1)).json();
+            const schema = await Bun.file("deploy/takoform/migrations/schema-bundle.json").json();
+            const bound = schema.entries.some(row => row.name === "0042_takosumi_oidc_issuer.sql");
+            const expected = bound ? 16 : 12;
+            if (result.kind !== "yurucommu.native-session-update-continuity@v1" ||
+              result.status !== "PASSED" ||
+              result.artifacts?.candidateSchemaEntries !== schema.entries.length ||
+              result.oidcLanes?.length !== 2 ||
+              result.oidcLanes.some(lane =>
+                lane.issuer.blocked !== 0 ||
+                lane.checks.length !== expected ||
+                (bound && !lane.checks.includes("closed-restore-rebinds-only-verified-prior-issuer"))
+              )) throw new Error("Native password/OIDC update result missing or failed");
+            console.log(JSON.stringify(result));
+          ' "$RUNNER_TEMP/yurucommu-update-result.json"

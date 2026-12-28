@@ -62,7 +62,7 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
   const accessTokens = new Map();
   const counts = { jwks: 0, token: 0, userinfo: 0, blocked: 0, logins: 0 };
 
-  async function idToken(nonce) {
+  async function idToken(nonce, tokenSubject) {
     const now = Math.floor(Date.now() / 1000);
     const header = b64url(
       JSON.stringify({ alg: "ES256", kid: "update-fixture-key", typ: "JWT" }),
@@ -73,8 +73,8 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
         aud: CLIENT,
         exp: now + 300,
         iat: now,
-        sub: SUBJECT,
-        preferred_username: SUBJECT,
+        sub: tokenSubject,
+        preferred_username: tokenSubject,
         name: "Synthetic Update Owner",
         nonce,
       }),
@@ -117,14 +117,14 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
       counts.token++;
       const access = randomUUID();
       const refresh = randomUUID();
-      accessTokens.set(access, SUBJECT);
+      accessTokens.set(access, code.subject);
       code.tokens = { access, refresh };
       return json({
         access_token: access,
         refresh_token: refresh,
         token_type: "Bearer",
         expires_in: 300,
-        id_token: await idToken(code.nonce),
+        id_token: await idToken(code.nonce, code.subject),
       });
     }
     if (request.method === "GET" && url.pathname === "/oauth/userinfo") {
@@ -140,7 +140,11 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
     return new Response(null, { status: 502 });
   }
 
-  async function login(mf, fetchPath, activeCookie, existingCookie) {
+  async function attempt(
+    mf,
+    fetchPath,
+    { existingCookie, tokenSubject = SUBJECT } = {},
+  ) {
     const started = await fetchPath(mf, "/api/auth/login/takos", {
       method: "GET",
       redirect: "manual",
@@ -203,6 +207,7 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
     codes.set(code, {
       challenge: params.get("code_challenge"),
       nonce: params.get("nonce"),
+      subject: tokenSubject,
       consumed: false,
     });
     const callbackCookie = [
@@ -223,6 +228,13 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
         headers: { origin: appOrigin, cookie: callbackCookie },
       },
     );
+    return { callback, issued: codes.get(code)?.tokens };
+  }
+
+  async function login(mf, fetchPath, activeCookie, existingCookie) {
+    const { callback, issued } = await attempt(mf, fetchPath, {
+      existingCookie,
+    });
     safeNeed(
       need,
       callback.status === 302 && callback.headers.get("location") === "/",
@@ -240,7 +252,6 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
         /;\s*samesite=strict/i.test(cookieSetHeader),
       "update-oidc-session-cookie-protected",
     );
-    const issued = codes.get(code)?.tokens;
     safeNeed(
       need,
       Boolean(issued?.access && issued?.refresh),
@@ -351,6 +362,7 @@ export async function createSyntheticUpdateIssuer({ origin, need, hash }) {
       OIDC_OWNER_SUB: SUBJECT,
     },
     fetch,
+    attempt,
     login,
     evidence() {
       return { ...counts };

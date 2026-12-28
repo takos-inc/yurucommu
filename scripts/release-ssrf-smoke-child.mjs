@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { corePackageBlockers } from "./check-core-release.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, readdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -758,9 +759,10 @@ try {
 
   const schemaBytes = await readFile(schemaPath);
   const schema = await schemaPreflight(schemaBytes, rawConfig);
-  const packageVersion = JSON.parse(
+  const packageJson = JSON.parse(
     await readFile(resolve(root, "package.json"), "utf8"),
-  ).version;
+  );
+  const packageVersion = packageJson.version;
   const coreVersion = JSON.parse(
     await readFile(
       resolve(root, "node_modules/@takosjp/yurucommu-core/package.json"),
@@ -773,8 +775,19 @@ try {
       "utf8",
     ),
   ).version;
-  assert.equal(coreVersion, "4.3.0", "unexpected installed published Core");
-  assert.equal(apiVersion, "4.3.0", "unexpected installed published API");
+  const lockText = await readFile(resolve(root, "bun.lock"), "utf8");
+  assert.deepEqual(
+    corePackageBlockers({
+      packageJson,
+      lockText,
+      installedVersions: {
+        "@takosjp/yurucommu-core": coreVersion,
+        "@takosjp/yurucommu-api": apiVersion,
+      },
+    }),
+    [],
+    "unexpected Core/API package pair",
+  );
   const artifactHash = sha256(await readFile(artifact));
   tempRoot = await mkdtemp(join(tmpdir(), "yurucommu-native-ssrf-"));
   phases.push("strict-config-runtime-compatibility-schema-preflight");
