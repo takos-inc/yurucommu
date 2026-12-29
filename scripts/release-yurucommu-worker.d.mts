@@ -94,6 +94,7 @@ export type WorkerProvider = {
     kind: "yurucommu.core-upgrade-schema@v1";
     migrations: string[];
     scope: "migration-0031-through-0041-prerequisites";
+    issuerFence: "absent";
   }>;
   upload(input: {
     repo?: string;

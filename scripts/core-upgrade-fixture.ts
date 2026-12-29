@@ -7,7 +7,12 @@ import {
 
 // Read exactly the product SQL used for installation. Do not construct an
 // approximation from the requirements of the preflight under test.
-export function metadataRows(options: { actorForeignKey?: boolean } = {}) {
+export function metadataRows(
+  options: {
+    actorForeignKey?: boolean;
+    issuerFence?: "ledger" | "table" | "both" | "candidate" | "case";
+  } = {},
+) {
   const bundle = JSON.parse(
     readFileSync(
       new URL(
@@ -37,6 +42,17 @@ export function metadataRows(options: { actorForeignKey?: boolean } = {}) {
       "INSERT INTO yurucommu_migrations (name, applied_at) VALUES (?, ?)",
     );
     for (const name of names) record.run(name, "portable-schema-fixture");
+    if (options.issuerFence === "candidate")
+      record.run("0042_TAKOSUMI_OIDC_ISSUER.sql", "portable-schema-fixture");
+    if (options.issuerFence === "case")
+      db.exec("CREATE TABLE Takosumi_OIDC_Issuer (slot INTEGER PRIMARY KEY)");
+    if (options.issuerFence === "ledger" || options.issuerFence === "both")
+      record.run("0043_takosumi_oidc_issuer.sql", "portable-schema-fixture");
+    if (options.issuerFence === "table" || options.issuerFence === "both")
+      db.exec(`CREATE TABLE IF NOT EXISTS takosumi_oidc_issuer (
+        slot INTEGER PRIMARY KEY CHECK (slot = 1),
+        issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 2048)
+      )`);
     if (db.query("PRAGMA foreign_key_check").all().length)
       throw new Error("inconsistent schema fixture");
     if (options.actorForeignKey)

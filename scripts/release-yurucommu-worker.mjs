@@ -2132,22 +2132,26 @@ export async function deployYurucommuWorker({
         "Worker provider is missing the required read-only Core 4.3.0 D1 preflight",
       );
     }
-    const upgradeProof = await releaseProvider.assertCoreUpgradeSchema({
-      databaseId,
-    });
-    if (
-      upgradeProof?.kind !== "yurucommu.core-upgrade-schema@v1" ||
-      upgradeProof.scope !== "migration-0031-through-0041-prerequisites" ||
-      !Array.isArray(upgradeProof.migrations) ||
-      upgradeProof.migrations.length !== CORE_UPGRADE_MIGRATIONS.length ||
-      upgradeProof.migrations.some(
-        (name, index) => name !== CORE_UPGRADE_MIGRATIONS[index],
-      )
-    ) {
-      throw new Error(
-        "Worker provider returned invalid Core 4.3.0 D1 preflight proof",
-      );
-    }
+    const assertCurrentCoreSchema = async () => {
+      const proof = await releaseProvider.assertCoreUpgradeSchema({
+        databaseId,
+      });
+      if (
+        proof?.kind !== "yurucommu.core-upgrade-schema@v1" ||
+        proof.scope !== "migration-0031-through-0041-prerequisites" ||
+        proof.issuerFence !== "absent" ||
+        !Array.isArray(proof.migrations) ||
+        proof.migrations.length !== CORE_UPGRADE_MIGRATIONS.length ||
+        proof.migrations.some(
+          (name, index) => name !== CORE_UPGRADE_MIGRATIONS[index],
+        )
+      ) {
+        throw new Error(
+          "Worker provider returned invalid Core 4.3.0 D1 preflight proof or unverified issuer fence",
+        );
+      }
+    };
+    await assertCurrentCoreSchema();
 
     if (environment === "integration") {
       const immediateDeployment = deployment(
@@ -2219,6 +2223,9 @@ export async function deployYurucommuWorker({
     );
     assertCodeOnlyVersion(previousVersion, candidateBeforeDeploy);
     await proveSelectedCode(versionId);
+    // Schema publication is separate from code publication. Re-read the
+    // issuer fence immediately before promoting the 4.3.0 Worker.
+    await assertCurrentCoreSchema();
 
     const deploymentMessage = `${identity}:previous:${previous.id}:${previous.versionId}`;
     phase = "POST_DEPLOY_INDETERMINATE";
@@ -2272,12 +2279,16 @@ export async function deployYurucommuWorker({
         await releaseProvider.activeDeployment(),
         "post-smoke active Deployment",
       );
+      const predecessorEligible = await assertCurrentCoreSchema().then(
+        () => true,
+        () => false,
+      );
+      const activeChanged =
+        postSmokeActive.id !== deploymentId ||
+        postSmokeActive.versionId !== versionId ||
+        postSmokeActive.message !== deploymentMessage;
       throw new YurucommuWorkerReleaseFailure(
-        postSmokeActive.id === deploymentId &&
-          postSmokeActive.versionId === versionId &&
-          postSmokeActive.message === deploymentMessage
-          ? `the deployed Worker failed its real request smoke; no automatic rollback is safe without a Cloudflare CAS. The exact predecessor Deployment ${previous.id} / Version ${previous.versionId} is available for a manual reversal after operator review`
-          : `the deployed Worker failed its real request smoke and the active Deployment changed concurrently; no rollback was attempted. The exact predecessor Deployment ${previous.id} / Version ${previous.versionId} is available for a manual reversal after operator review`,
+        `the deployed Worker failed its real request smoke${activeChanged ? " and the active Deployment changed concurrently" : ""}; no rollback was attempted. ${predecessorEligible ? `The exact predecessor Deployment ${previous.id} / Version ${previous.versionId} remains a manual reversal candidate after operator review` : "The database issuer fence is present or could not be verified; do not restore the predecessor without independent compatibility proof. Use a compatible forward repair"}`,
         {
           phase: "POST_CONDITION_INDETERMINATE",
           evidence: {
@@ -2294,10 +2305,17 @@ export async function deployYurucommuWorker({
             previousVersionId: previous.versionId,
             observedActiveDeploymentId: postSmokeActive.id,
             observedActiveVersionId: postSmokeActive.versionId,
-            manualReversal: {
-              deploymentId: previous.id,
-              versionId: previous.versionId,
-            },
+            reversalEligibility: predecessorEligible
+              ? "verified-core-4.3.0-schema"
+              : "unknown-or-incompatible",
+            ...(predecessorEligible
+              ? {
+                  manualReversal: {
+                    deploymentId: previous.id,
+                    versionId: previous.versionId,
+                  },
+                }
+              : {}),
           },
           provider: smokeError?.provider ?? null,
           cause: smokeError instanceof Error ? smokeError : undefined,

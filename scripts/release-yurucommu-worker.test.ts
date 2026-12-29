@@ -36,6 +36,7 @@ const CORE_UPGRADE_SCHEMA_QUALIFICATION = {
   kind: "yurucommu.core-upgrade-schema@v1" as const,
   migrations: [...CORE_UPGRADE_MIGRATIONS],
   scope: "migration-0031-through-0041-prerequisites" as const,
+  issuerFence: "absent" as const,
 };
 const UPGRADE_SCHEMA_PROVIDER = {
   latestVersion: async () => OLD_VERSION,
@@ -1091,6 +1092,20 @@ describe("production yurucommu Worker publisher", () => {
           200,
         ],
         [
+          "issuer-fence",
+          {
+            success: true,
+            result: [
+              {
+                success: true,
+                results: metadataRows({ issuerFence: "both" }),
+                meta: { changed_db: false, rows_written: 0 },
+              },
+            ],
+          },
+          200,
+        ],
+        [
           "denied",
           { success: false, errors: [{ message: "D1 Read denied" }] },
           403,
@@ -1824,6 +1839,56 @@ describe("production yurucommu Worker publisher", () => {
       expect(deploys).toBe(0);
     }));
 
+  test("does not promote an uploaded 4.3.0 Worker after the issuer fence appears", () =>
+    cleanFixture(async ({ repo, target }) => {
+      let schemaReads = 0;
+      let uploadMessage = "";
+      let deploys = 0;
+      const failure = await deployYurucommuWorker({
+        repo,
+        environment: "production",
+        commit: COMMIT,
+        target,
+        git: gitSource(),
+        check: async () => {},
+        provider: {
+          assertVersionCode: codeProof,
+          ...UPGRADE_SCHEMA_PROVIDER,
+          assertCoreUpgradeSchema: async () => {
+            schemaReads += 1;
+            if (schemaReads === 2)
+              throw new Error("Core 4.3.1 issuer fence exists");
+            return CORE_UPGRADE_SCHEMA_QUALIFICATION;
+          },
+          assertMediaDeletionSchema: async () =>
+            MEDIA_DELETION_SCHEMA_QUALIFICATION,
+          domains: async () => [
+            {
+              hostname: "test.yurucommu.com",
+              service: "yurucommu",
+              environment: "production",
+            },
+          ],
+          activeDeployment: async () => deployment(OLD_DEPLOYMENT, OLD_VERSION),
+          upload: async ({ message }: { message: string }) => {
+            uploadMessage = message;
+            return { versionId: NEW_VERSION, workerName: "yurucommu" };
+          },
+          version: async ({ versionId }: { versionId: string }) =>
+            versionDetails(versionId, uploadMessage),
+          deployVersion: async () => {
+            deploys += 1;
+            throw new Error("must not promote incompatible Worker");
+          },
+        },
+      }).catch((error) => error);
+
+      expect(failureOf(failure).phase).toBe("POST_UPLOAD_INDETERMINATE");
+      expect(failure.message).toContain("Core 4.3.1 issuer fence exists");
+      expect(schemaReads).toBe(2);
+      expect(deploys).toBe(0);
+    }));
+
   test("reports a lost upload acknowledgement without retrying or moving traffic", () =>
     cleanFixture(async ({ repo, target }) => {
       let uploads = 0;
@@ -2084,96 +2149,114 @@ describe("production yurucommu Worker publisher", () => {
       expect(activeReads).toBe(4);
     }));
 
-  test("reports the exact predecessor for manual reversal after a failed smoke", () =>
+  test("only offers the predecessor when the post-smoke DB still accepts it", () =>
     cleanFixture(async ({ repo, target }) => {
-      let activeReads = 0;
-      let uploadMessage = "";
-      let candidateDeploymentMessage = "";
-      const deployedVersions: string[] = [];
-      const provider = {
-        assertVersionCode: codeProof,
-        ...UPGRADE_SCHEMA_PROVIDER,
-        assertMediaDeletionSchema: async ({
-          databaseId,
-        }: {
-          databaseId: string;
-        }) => {
-          expect(databaseId).toBe(D1_DATABASE_ID);
-          return MEDIA_DELETION_SCHEMA_QUALIFICATION;
-        },
-        domains: async () => [
-          {
-            hostname: "test.yurucommu.com",
-            service: "yurucommu",
-            environment: "production",
+      for (const fenceAfterDeploy of [false, true]) {
+        let activeReads = 0;
+        let schemaReads = 0;
+        let uploadMessage = "";
+        let candidateDeploymentMessage = "";
+        const deployedVersions: string[] = [];
+        const provider = {
+          assertVersionCode: codeProof,
+          ...UPGRADE_SCHEMA_PROVIDER,
+          assertCoreUpgradeSchema: async () => {
+            schemaReads += 1;
+            if (fenceAfterDeploy && schemaReads === 3)
+              throw new Error("Core 4.3.1 issuer fence exists");
+            return CORE_UPGRADE_SCHEMA_QUALIFICATION;
           },
-        ],
-        activeDeployment: async () => {
-          activeReads += 1;
-          if (activeReads <= 2) {
-            return deployment(OLD_DEPLOYMENT, OLD_VERSION);
-          }
-          if (activeReads <= 4) {
+          assertMediaDeletionSchema: async ({
+            databaseId,
+          }: {
+            databaseId: string;
+          }) => {
+            expect(databaseId).toBe(D1_DATABASE_ID);
+            return MEDIA_DELETION_SCHEMA_QUALIFICATION;
+          },
+          domains: async () => [
+            {
+              hostname: "test.yurucommu.com",
+              service: "yurucommu",
+              environment: "production",
+            },
+          ],
+          activeDeployment: async () => {
+            activeReads += 1;
+            if (activeReads <= 2) {
+              return deployment(OLD_DEPLOYMENT, OLD_VERSION);
+            }
+            if (activeReads <= 4) {
+              return deployment(
+                NEW_DEPLOYMENT,
+                NEW_VERSION,
+                candidateDeploymentMessage,
+              );
+            }
             return deployment(
               NEW_DEPLOYMENT,
               NEW_VERSION,
               candidateDeploymentMessage,
             );
-          }
-          return deployment(
-            NEW_DEPLOYMENT,
-            NEW_VERSION,
-            candidateDeploymentMessage,
-          );
-        },
-        upload: async ({ message }: { message: string }) => {
-          uploadMessage = message;
-          return { versionId: NEW_VERSION, workerName: "yurucommu" };
-        },
-        version: async ({ versionId }: { versionId: string }) =>
-          versionDetails(versionId, uploadMessage),
-        deployVersion: async ({
-          versionId,
-          message,
-        }: {
-          versionId: string;
-          message: string;
-        }) => {
-          deployedVersions.push(versionId);
-          if (versionId === NEW_VERSION) {
-            candidateDeploymentMessage = message;
-            return {
-              deploymentId: NEW_DEPLOYMENT,
-              workerName: "yurucommu",
-            };
-          }
-          throw new Error("automatic rollback must not be attempted");
-        },
-        smoke: async () => {
-          throw new Error("real request path failed");
-        },
-      };
+          },
+          upload: async ({ message }: { message: string }) => {
+            uploadMessage = message;
+            return { versionId: NEW_VERSION, workerName: "yurucommu" };
+          },
+          version: async ({ versionId }: { versionId: string }) =>
+            versionDetails(versionId, uploadMessage),
+          deployVersion: async ({
+            versionId,
+            message,
+          }: {
+            versionId: string;
+            message: string;
+          }) => {
+            deployedVersions.push(versionId);
+            if (versionId === NEW_VERSION) {
+              candidateDeploymentMessage = message;
+              return {
+                deploymentId: NEW_DEPLOYMENT,
+                workerName: "yurucommu",
+              };
+            }
+            throw new Error("automatic rollback must not be attempted");
+          },
+          smoke: async () => {
+            throw new Error("real request path failed");
+          },
+        };
 
-      const failure = await deployYurucommuWorker({
-        repo,
-        environment: "production",
-        commit: COMMIT,
-        target,
-        git: gitSource(),
-        check: async () => {},
-        provider,
-      }).catch((error) => error);
+        const failure = await deployYurucommuWorker({
+          repo,
+          environment: "production",
+          commit: COMMIT,
+          target,
+          git: gitSource(),
+          check: async () => {},
+          provider,
+        }).catch((error) => error);
 
-      expect(failureOf(failure).phase).toBe("POST_CONDITION_INDETERMINATE");
-      expect(deployedVersions).toEqual([NEW_VERSION]);
-      expect(failure.evidence).toMatchObject({
-        previousVersionId: OLD_VERSION,
-        manualReversal: {
-          deploymentId: OLD_DEPLOYMENT,
-          versionId: OLD_VERSION,
-        },
-      });
-      expect(activeReads).toBe(4);
+        expect(failureOf(failure).phase).toBe("POST_CONDITION_INDETERMINATE");
+        expect(deployedVersions).toEqual([NEW_VERSION]);
+        expect(failure.evidence).toMatchObject({
+          previousVersionId: OLD_VERSION,
+          reversalEligibility: fenceAfterDeploy
+            ? "unknown-or-incompatible"
+            : "verified-core-4.3.0-schema",
+        });
+        if (fenceAfterDeploy) {
+          expect(failure.evidence.manualReversal).toBeUndefined();
+          expect(failure.message).toContain("compatible forward repair");
+        } else {
+          expect(failure.evidence.manualReversal).toEqual({
+            deploymentId: OLD_DEPLOYMENT,
+            versionId: OLD_VERSION,
+          });
+        }
+        expect(schemaReads).toBe(3);
+        expect(activeReads).toBe(4);
+      }
     }));
 
   test("does not overwrite a concurrent Deployment while handling a failed smoke", () =>

@@ -19,6 +19,7 @@ describe("Core 4.3.0 D1 upgrade readiness", () => {
       kind: "yurucommu.core-upgrade-schema@v1",
       migrations: CORE_UPGRADE_MIGRATIONS,
       scope: "migration-0031-through-0041-prerequisites",
+      issuerFence: "absent",
     });
   });
 
@@ -39,6 +40,25 @@ describe("Core 4.3.0 D1 upgrade readiness", () => {
       expect(() =>
         validateCoreUpgradeQueryResults(response(incomplete)),
       ).toThrow();
+    }
+  });
+
+  test("refuses the Core 4.3.1 issuer fence from the ledger or actual schema", () => {
+    for (const issuerFence of [
+      "ledger",
+      "table",
+      "both",
+      "candidate",
+      "case",
+    ] as const) {
+      expect(() =>
+        validateCoreUpgradeQueryResults(
+          response(metadataRows({ issuerFence }), {
+            changed_db: false,
+            rows_written: 0,
+          }),
+        ),
+      ).toThrow("Core 4.3.1 issuer fence exists");
     }
   });
 

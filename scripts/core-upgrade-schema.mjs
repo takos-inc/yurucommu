@@ -238,6 +238,10 @@ const OBJECT_NAMES = [
   ...Object.keys(TRIGGERS),
   ...VIEWS,
 ];
+const ISSUER_MIGRATIONS = [
+  "0042_takosumi_oidc_issuer.sql",
+  "0043_takosumi_oidc_issuer.sql",
+];
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const literalList = (values) => values.map(quote).join(",");
 
@@ -245,9 +249,11 @@ const literalList = (values) => values.map(quote).join(",");
 // product objects even when an installation has unrelated tables or indexes.
 export const CORE_UPGRADE_SCHEMA_QUERY = [
   `SELECT 'migration' AS kind, '' AS owner, name, '' AS detail
-   FROM yurucommu_migrations WHERE name IN (${literalList(CORE_UPGRADE_MIGRATIONS)})`,
+   FROM yurucommu_migrations WHERE name IN (${literalList(CORE_UPGRADE_MIGRATIONS)})
+      OR name COLLATE NOCASE IN (${literalList(ISSUER_MIGRATIONS)})`,
   `SELECT type AS kind, tbl_name AS owner, name, sql AS detail
-   FROM sqlite_schema WHERE name IN (${literalList(OBJECT_NAMES)})`,
+   FROM sqlite_schema WHERE name IN (${literalList(OBJECT_NAMES)})
+      OR name = 'takosumi_oidc_issuer' COLLATE NOCASE`,
   `SELECT 'column' AS kind, m.name AS owner, c.name, c.type AS detail
    FROM sqlite_schema AS m CROSS JOIN pragma_table_info(m.name) AS c
    WHERE m.type='table' AND m.name IN (${literalList(Object.keys(TABLE_COLUMNS))})`,
@@ -337,6 +343,24 @@ export function validateCoreUpgradeQueryResults(queryResults) {
     rows.filter(
       (row) => row.kind === kind && row.owner === owner && row.name === name,
     );
+  // Core 4.3.1 persists an issuer fence. The currently pinned 4.3.0 Worker
+  // cannot enforce it, even when only the table or only the ledger survives.
+  if (
+    rows.some(
+      (row) =>
+        row.kind === "migration" &&
+        ISSUER_MIGRATIONS.includes(row.name.toLowerCase()),
+    ) ||
+    rows.some(
+      (row) =>
+        row.name.toLowerCase() === "takosumi_oidc_issuer" &&
+        ["table", "view", "index", "trigger"].includes(row.kind),
+    )
+  ) {
+    fail(
+      "Core 4.3.1 issuer fence exists; this Core 4.3.0 Worker is incompatible",
+    );
+  }
   for (const name of CORE_UPGRADE_MIGRATIONS) {
     if (find("migration", "", name).length !== 1) {
       fail(`migration ledger is missing or duplicates ${name}`);
@@ -436,5 +460,6 @@ export function validateCoreUpgradeQueryResults(queryResults) {
     kind: "yurucommu.core-upgrade-schema@v1",
     migrations: [...CORE_UPGRADE_MIGRATIONS],
     scope: "migration-0031-through-0041-prerequisites",
+    issuerFence: "absent",
   };
 }
