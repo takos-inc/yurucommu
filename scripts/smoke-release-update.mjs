@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { FormData, Miniflare } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { createSyntheticUpdateIssuer } from "./release-update-oidc.mjs";
+import { issuerMigrationForCore } from "./release-update-issuer-migration.mjs";
 import {
   readCheckedSchemaBundle,
   serializeSchemaBundle,
@@ -147,6 +148,8 @@ async function schemaBundle() {
       (migrating || core.version === LEGACY_CORE_VERSION),
     "installed-core-version-supported",
   );
+  currentCheck = "issuer-migration-matches-installed-core";
+  const issuerMigration = issuerMigrationForCore(core.version, current.entries);
   const lock = JSON.parse(
     readFileSync(resolve(REPO, "release.lock.json"), "utf8"),
   );
@@ -166,6 +169,7 @@ async function schemaBundle() {
     current,
     coreVersion: core.version,
     migrating,
+    issuerMigration,
   };
 }
 function compatibilityConfig() {
@@ -1458,9 +1462,7 @@ async function runOidc(
   const owner = ORIGIN + "/ap/users/update_owner";
   const content = "Synthetic OIDC encrypted-token update fixture";
   const checks = [];
-  const issuerBinding = context.current.entries.some(
-    (entry) => entry.name === "0042_takosumi_oidc_issuer.sql",
-  );
+  const issuerBinding = context.issuerMigration !== null;
   async function assertRefusal(mf, db, label, error, options = {}) {
     const before = await snapshot(db);
     const prior = issuer.evidence();
@@ -1765,7 +1767,7 @@ async function runOidc(
     if (context.migrating)
       await assertLedger(next.db, context.current, lane + "-candidate-reopen");
     await oldCookieState(newMf, next, old, expected, lane + "-candidate");
-    // 0042 is additive. An old database with Takosumi subjects must not
+    // The issuer migration is additive. An old database with Takosumi subjects must not
     // infer its issuer from the next login, owner pin, or new config. This
     // synthetic issuer was observed on the pinned old worker and owner above.
     if (issuerBinding) {
@@ -1794,7 +1796,7 @@ async function runOidc(
         lane + "-issuer-unchanged",
       );
       checks.push(
-        "old-deployment-owner-and-issuer-verified-before-parameterized-0042-binding",
+        "old-deployment-owner-and-issuer-verified-before-parameterized-issuer-binding",
         "unbound-and-foreign-subject-callbacks-refused-without-session-write",
       );
     }
@@ -2431,6 +2433,7 @@ async function run() {
         candidateWorker: basename(args.newPath),
         candidateWorkerSha256: "sha256:" + candidate.sha,
         coreVersion: schema.coreVersion,
+        issuerMigration: schema.issuerMigration,
         ...(!schema.migrating
           ? {
               schemaBundleSha256: "sha256:" + hash(schema.currentBytes),
