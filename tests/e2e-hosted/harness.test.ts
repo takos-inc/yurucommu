@@ -28,6 +28,7 @@ import {
   type Role,
   type Target,
 } from "./contracts.ts";
+import { pinnedReleaseCoreVersion } from "../../scripts/release-core-identity.mjs";
 import { runHarness, readConfig } from "./harness.ts";
 import { PRODUCT_ROOT, loadFixture, parseTarget, sha256 } from "./inputs.ts";
 import { JOURNAL_FILENAME, openJournal } from "./journal.ts";
@@ -36,7 +37,9 @@ import { HttpV2Port, type HostedArtifactBytePort } from "./v2-port.ts";
 
 const runId = "staging-yuru-123456789abc";
 // Two manifests, one Worker and all SQL files from the locked Core release.
-const expectedArtifactCount = 2 + 1 + 40;
+const expectedMigrationCount =
+  pinnedReleaseCoreVersion(PRODUCT_ROOT) === "4.3.0" ? 40 : 42;
+const expectedArtifactCount = 2 + 1 + expectedMigrationCount;
 const target: Target = {
   hostOrigin: "https://host-staging.unit.takos.jp",
   space: "org_test_staging",

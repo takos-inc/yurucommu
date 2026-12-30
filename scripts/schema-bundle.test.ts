@@ -38,6 +38,26 @@ const bundle = JSON.parse(bundleText) as {
   engine: "sqlite";
   entries: Array<{ name: string; sha256: string; sql: string }>;
 };
+const qualifiedCoreSchemas = {
+  "4.3.0": {
+    lockIntegrity:
+      "sha512-UWaNfA907OrtsauxoRE7GfNp2b4D+5/hepa4kaKj0MSgqUES5QcrmofNNA0LlLa/SAcj4EO9JOGCTejc3IlZEg==",
+    count: 40,
+    lastMigration: "0041_call_sessions_actor_scope.sql",
+  },
+  "4.3.1": {
+    lockIntegrity:
+      "sha512-RKrg8hx3LvkOfgiJgAqz0tLLJrlHGTgO0vRGdEpPNLgWmN17ikk7IijonZ7b81f05S/4x7sZKUYukdAIstXwOA==",
+    count: 42,
+    lastMigration: "0043_takosumi_oidc_issuer.sql",
+  },
+} as const;
+const core431MigrationDigests = {
+  "0042_scoped_media_staged_references.sql":
+    "sha256:cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+  "0043_takosumi_oidc_issuer.sql":
+    "sha256:ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+} as const;
 
 describe("Takosumi relational schema bundle", () => {
   test("uses the exact installed and locked core package provenance", async () => {
@@ -98,17 +118,26 @@ describe("Takosumi relational schema bundle", () => {
 
   test("bundles every migration shipped by the locked core package", async () => {
     const provenance = await readSchemaBundleProvenance(repositoryRoot);
-    expect(provenance.lockedVersion).toBe("4.3.0");
-    expect(bundle.entries).toHaveLength(40);
-    expect(bundle.entries.at(-1)?.name).toBe(
-      "0041_call_sessions_actor_scope.sql",
-    );
+    const release =
+      qualifiedCoreSchemas[
+        provenance.lockedVersion as keyof typeof qualifiedCoreSchemas
+      ];
+    expect(release).toBeDefined();
+    expect(provenance.lockIntegrity).toBe(release!.lockIntegrity);
+    expect(bundle.entries).toHaveLength(release!.count);
+    expect(bundle.entries.at(-1)?.name).toBe(release!.lastMigration);
 
     const sourceNames = (await readdir(provenance.migrationDirectory))
       .filter((name) => name.endsWith(".sql"))
       .sort();
-    expect(sourceNames).toHaveLength(40);
+    expect(sourceNames).toHaveLength(release!.count);
     expect(bundle.entries.map((entry) => entry.name)).toEqual(sourceNames);
+
+    if (provenance.lockedVersion === "4.3.1") {
+      expect(
+        bundle.entries.slice(-2).map(({ name, sha256 }) => [name, sha256]),
+      ).toEqual(Object.entries(core431MigrationDigests));
+    }
   });
 
   test("keeps migration names ascending and unique", async () => {

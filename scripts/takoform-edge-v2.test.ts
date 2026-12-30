@@ -5,11 +5,15 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   assertPublicHttpsArtifactUrl,
+  edgeV2GitTfvars,
   EDGE_V2_ARTIFACT_FORM_URLS,
   prepareTakoformEdgeV2Publication,
+  verifyTakoformEdgeV2GitPublication,
 } from "./prepare-takoform-edge-v2-artifacts.ts";
+import { readSchemaBundleProvenance } from "./generate-schema-bundle.ts";
 import { takoformV2Migrations } from "./prepare-takoform-v2-artifacts.ts";
 
 const schemaPath = new URL(
@@ -21,6 +25,34 @@ const edgeArtifactDir = new URL(
   "../deploy/takoform-edge-v2/artifacts/",
   import.meta.url,
 );
+const CORE_SCHEMA_RELEASES = {
+  "4.3.0": {
+    coreIntegrity:
+      "sha512-UWaNfA907OrtsauxoRE7GfNp2b4D+5/hepa4kaKj0MSgqUES5QcrmofNNA0LlLa/SAcj4EO9JOGCTejc3IlZEg==",
+    apiIntegrity:
+      "sha512-kkpuALkoBzcILESzIQljdU0QVHAoq9vxM0pi9HupFvH/ZK/j1hbcn4SrsgQNOsmqp30pW/6kPuOJd5V2okk9FA==",
+    migrationCount: 40,
+  },
+  "4.3.1": {
+    coreIntegrity:
+      "sha512-RKrg8hx3LvkOfgiJgAqz0tLLJrlHGTgO0vRGdEpPNLgWmN17ikk7IijonZ7b81f05S/4x7sZKUYukdAIstXwOA==",
+    apiIntegrity:
+      "sha512-o8KYhoWrOrIOyCCI3WXmAX8ElnF+mEhQ2v+xip7qUaITL2odJaoBOfic3ls4zxbiQHDo8wgQ+UV0ppUQNKKc1w==",
+    migrationCount: 42,
+    suffix: [
+      [
+        "migrations/0042_scoped_media_staged_references.sql",
+        "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+      ],
+      [
+        "migrations/0043_takosumi_oidc_issuer.sql",
+        "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+      ],
+    ],
+  },
+} as const;
+const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
+  "7f311c38f63e4da370c746ee0e767fbc349993895b03fcbdb60ca13025c69685";
 
 const publishedWorker = JSON.parse(
   await readFile(new URL("worker-manifest.json", edgeArtifactDir), "utf8"),
@@ -40,6 +72,203 @@ test("rejects a branch name before producing a release manifest", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("raw GitHub CLI output stays pending until an exact descriptor commit is supplied", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "yuru-edge-v2-cli-pending-"));
+  const workerFixture = join(scratch, "synthetic-worker.js");
+  const script = fileURLToPath(
+    new URL("./prepare-takoform-edge-v2-artifacts.ts", import.meta.url),
+  );
+  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+  const run = (output: string, ...flags: string[]) =>
+    spawnSync(
+      process.execPath,
+      [script, output, payloadBase, `--worker-file=${workerFixture}`, ...flags],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: 4 * 1024 * 1024,
+        timeout: 30_000,
+      },
+    );
+  try {
+    await writeFile(
+      workerFixture,
+      'export default { fetch() { return new Response("ok"); } };\n',
+    );
+    for (const flags of [[], ["--publication-inventory"]]) {
+      const output = join(scratch, `pending-${flags.length}`);
+      const result = run(output, ...flags);
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      const pending = JSON.parse(result.stdout) as {
+        status: string;
+        pendingDescriptorCommit: {
+          payloadCommit: string;
+          workerManifestSha256: string;
+          schemaManifestSha256: string;
+        };
+        files: Array<Record<string, unknown>>;
+      };
+      expect(pending.status).toBe("PENDING_DESCRIPTOR_COMMIT");
+      expect(pending.pendingDescriptorCommit.payloadCommit).toMatch(
+        /^[0-9a-f]{40}$/u,
+      );
+      expect(pending.pendingDescriptorCommit.workerManifestSha256).toMatch(
+        /^[0-9a-f]{64}$/u,
+      );
+      expect(pending.pendingDescriptorCommit.schemaManifestSha256).toMatch(
+        /^[0-9a-f]{64}$/u,
+      );
+      expect(pending.files.length).toBeGreaterThan(2);
+      for (const file of pending.files) {
+        expect(Object.keys(file).sort()).toEqual([
+          "mediaType",
+          "path",
+          "sha256",
+          "sizeBytes",
+        ]);
+      }
+      expect(result.stdout).not.toContain("raw.githubusercontent.com");
+      expect(result.stdout).not.toContain("worker_manifest_url");
+    }
+
+    const rejectedOutput = join(scratch, "tfvars-without-descriptor");
+    const rejected = run(rejectedOutput, "--tfvars");
+    expect(rejected.status).not.toBe(0);
+    expect(rejected.stdout).toBe("");
+    expect(rejected.stderr).toContain(
+      "raw GitHub --tfvars requires --descriptor-commit=",
+    );
+    await expect(
+      readFile(join(rejectedOutput, "worker-manifest.json")),
+    ).rejects.toThrow();
+    for (const badBase of [
+      payloadBase.replace("takos-inc/yurucommu", "other/yurucommu"),
+      payloadBase.replace(
+        "deploy/takoform-edge-v2/artifacts/",
+        "other/artifacts/",
+      ),
+    ]) {
+      const bad = spawnSync(
+        process.execPath,
+        [
+          script,
+          join(scratch, "bad-base"),
+          badBase,
+          `--worker-file=${workerFixture}`,
+        ],
+        {
+          cwd: repoRoot,
+          encoding: "utf8",
+          timeout: 30_000,
+        },
+      );
+      expect(bad.status).not.toBe(0);
+      expect(bad.stdout).toBe("");
+      expect(bad.stderr).toContain("exact takos-inc/yurucommu artifact path");
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("GitHub Edge v2 verification separates descriptor and payload commits", async () => {
+  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+  const descriptorCommitResult = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  expect(descriptorCommitResult.status).toBe(0);
+  const descriptorCommit = (descriptorCommitResult.stdout ?? "").trim();
+  expect(descriptorCommit).toMatch(/^[0-9a-f]{40}$/u);
+  const workerBytes = await readFile(
+    new URL("yurucommu-worker.js", edgeArtifactDir),
+  );
+  const workerManifestBytes = await readFile(
+    new URL("worker-manifest.json", edgeArtifactDir),
+  );
+  const schemaManifestBytes = await readFile(
+    new URL("schema-manifest.json", edgeArtifactDir),
+  );
+  const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8")) as {
+    files: Array<{ path: string; url: string; sha256: string }>;
+  };
+  const migrationFiles = await Promise.all(
+    schemaManifest.files.map(async (entry) => {
+      const bytes = await readFile(new URL(entry.path, edgeArtifactDir));
+      return {
+        ...entry,
+        mediaType: "application/sql",
+        sizeBytes: bytes.byteLength,
+      };
+    }),
+  );
+  const workerEntry = publishedWorker.files[0] as {
+    path: string;
+    url: string;
+    sha256: string;
+  };
+  const manifestFiles = [
+    {
+      path: "worker-manifest.json",
+      url: `${payloadBase}worker-manifest.json`,
+      sha256: createHash("sha256").update(workerManifestBytes).digest("hex"),
+      mediaType: "application/json",
+      sizeBytes: workerManifestBytes.byteLength,
+    },
+    {
+      path: "schema-manifest.json",
+      url: `${payloadBase}schema-manifest.json`,
+      sha256: createHash("sha256").update(schemaManifestBytes).digest("hex"),
+      mediaType: "application/json",
+      sizeBytes: schemaManifestBytes.byteLength,
+    },
+  ];
+  const files = [
+    {
+      ...workerEntry,
+      mediaType: "application/javascript+module",
+      sizeBytes: workerBytes.byteLength,
+    },
+    ...migrationFiles,
+    ...manifestFiles,
+  ];
+  const payloadCommit =
+    /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/yurucommu\/([0-9a-f]{40})\//u.exec(
+      workerEntry.url,
+    )?.[1];
+  expect(payloadCommit).toBeDefined();
+
+  const verified = verifyTakoformEdgeV2GitPublication({
+    repoRoot,
+    payloadCommit: payloadCommit!,
+    descriptorCommit,
+    outputDirectory: fileURLToPath(edgeArtifactDir),
+    files,
+  });
+  expect(verified.payloadCommit).toBe(payloadCommit!);
+  expect(verified.descriptorCommit).toBe(descriptorCommit);
+  expect(verified.payloadBase).toBe(payloadBase);
+  expect(verified.descriptorBase).toContain(`/${descriptorCommit}/`);
+
+  const tfvars = edgeV2GitTfvars(
+    {
+      artifacts: {
+        worker: { url: "pending", sha256: manifestFiles[0]!.sha256 },
+        schema: { url: "pending", sha256: manifestFiles[1]!.sha256 },
+      },
+    },
+    descriptorCommit,
+  );
+  expect(tfvars).toEqual({
+    worker_manifest_url: `${verified.descriptorBase}worker-manifest.json`,
+    worker_manifest_sha256: manifestFiles[0]!.sha256,
+    schema_manifest_url: `${verified.descriptorBase}schema-manifest.json`,
+    schema_manifest_sha256: manifestFiles[1]!.sha256,
+  });
+  expect(workerEntry.url).toBe(`${verified.payloadBase}${workerEntry.path}`);
 });
 
 test("rejects non-public or redirect-unsafe artifact URLs per Edge 2.0.0 rules", () => {
@@ -125,9 +354,67 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
       moduleType: "esm",
     });
 
-    const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8"));
+    const schemaManifest = JSON.parse(schemaManifestBytes.toString("utf8")) as {
+      files: Array<{ path: string; sha256: string; url: string }>;
+    };
     expect(Object.keys(schemaManifest)).toEqual(["files"]);
-    expect(schemaManifest.files.length).toBeGreaterThanOrEqual(30);
+    const provenance = await readSchemaBundleProvenance();
+    const coreVersion =
+      provenance.lockedVersion as keyof typeof CORE_SCHEMA_RELEASES;
+    const release = CORE_SCHEMA_RELEASES[coreVersion];
+    expect(release).toBeDefined();
+    expect(provenance.installedVersion).toBe(coreVersion);
+    expect(provenance.lockIntegrity).toBe(release!.coreIntegrity);
+    const apiPackage = JSON.parse(
+      await readFile(
+        new URL(
+          "../node_modules/@takosjp/yurucommu-api/package.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as { version: string };
+    const lockText = await readFile(
+      new URL("../bun.lock", import.meta.url),
+      "utf8",
+    );
+    const apiLockLine = lockText
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) =>
+        line.startsWith('"@takosjp/yurucommu-api": ["@takosjp/yurucommu-api@'),
+      );
+    const apiIntegrity = apiLockLine?.match(
+      /,\s*"(sha512-[^"]+)"\],?\s*$/u,
+    )?.[1];
+    expect(apiPackage.version).toBe(coreVersion);
+    expect(apiLockLine).toContain(`@takosjp/yurucommu-api@${coreVersion}"`);
+    expect(apiIntegrity).toBe(release!.apiIntegrity);
+
+    const schemaBundle = JSON.parse(await readFile(schemaPath, "utf8")) as {
+      entries: Array<{ name: string; sha256: string; sql: string }>;
+    };
+    expect(schemaBundle.entries).toHaveLength(release!.migrationCount);
+    if (coreVersion === "4.3.1") {
+      expect(
+        schemaBundle.entries
+          .slice(-2)
+          .map(({ name, sha256 }) => [name, sha256]),
+      ).toEqual(
+        CORE_SCHEMA_RELEASES["4.3.1"].suffix.map(([path, digest]) => [
+          path.slice("migrations/".length),
+          `sha256:${digest}`,
+        ]),
+      );
+    }
+    const expectedSchemaFiles = takoformV2Migrations(schemaBundle).map(
+      ({ name, sql }) => ({
+        path: `migrations/${name}`,
+        url: `${payloadBase}migrations/${name}`,
+        sha256: createHash("sha256").update(sql).digest("hex"),
+      }),
+    );
+    expect(schemaManifest.files).toEqual(expectedSchemaFiles);
     let previousPath = "";
     for (const file of schemaManifest.files) {
       expect(Object.keys(file).sort()).toEqual(["path", "sha256", "url"]);
@@ -155,7 +442,21 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
         import.meta.url,
       ),
     );
-    expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(true);
+    expect(
+      createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
+    ).toBe(CHECKED_IN_SCHEMA_MANIFEST_SHA256);
+    const checkedInSchema = JSON.parse(
+      checkedInSchemaBytes.toString("utf8"),
+    ) as {
+      files: Array<{ path: string; sha256: string; url: string }>;
+    };
+    expect(checkedInSchema.files).toHaveLength(40);
+    expect(checkedInSchema.files.at(-1)?.path).toBe(
+      "migrations/0041_call_sessions_actor_scope.sql",
+    );
+    expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
+      coreVersion === "4.3.0",
+    );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
     );

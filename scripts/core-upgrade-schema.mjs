@@ -242,6 +242,27 @@ const ISSUER_MIGRATIONS = [
   "0042_takosumi_oidc_issuer.sql",
   "0043_takosumi_oidc_issuer.sql",
 ];
+const MEDIA_MIGRATION = "0042_scoped_media_staged_references.sql";
+const MEDIA_OBJECT_TRIGGERS = {
+  media_staged_objects_insert:
+    "CREATE TRIGGER media_staged_objects_insert AFTER INSERT ON objects BEGIN INSERT INTO media_staged_source_inputs(source_kind,source_id,payload,is_json) VALUES('object',NEW.ap_id,coalesce(NEW.attachments_json,'[]'),1); END",
+  media_staged_objects_update:
+    "CREATE TRIGGER media_staged_objects_update AFTER UPDATE OF ap_id,attachments_json ON objects WHEN NEW.ap_id IS NOT OLD.ap_id OR NEW.attachments_json IS NOT OLD.attachments_json BEGIN DELETE FROM media_staged_references WHERE source_kind='object' AND source_id=OLD.ap_id; DELETE FROM media_staged_ambiguity WHERE source_kind='object' AND source_id=OLD.ap_id; INSERT INTO media_staged_source_inputs(source_kind,source_id,payload,is_json) VALUES('object',NEW.ap_id,coalesce(NEW.attachments_json,'[]'),1); END",
+};
+const SCOPED_MEDIA_OBJECT_TRIGGERS = {
+  media_staged_objects_insert:
+    "CREATE TRIGGER media_staged_objects_insert AFTER INSERT ON objects WHEN NEW.is_local = 1 BEGIN INSERT INTO media_staged_source_inputs(source_kind,source_id,payload,is_json) VALUES('object',NEW.ap_id,coalesce(NEW.attachments_json,'[]'),1); END",
+  media_staged_objects_update:
+    "CREATE TRIGGER media_staged_objects_update AFTER UPDATE OF ap_id,attachments_json,is_local ON objects WHEN NEW.ap_id IS NOT OLD.ap_id OR NEW.attachments_json IS NOT OLD.attachments_json OR NEW.is_local IS NOT OLD.is_local BEGIN DELETE FROM media_staged_references WHERE source_kind='object' AND source_id=OLD.ap_id; DELETE FROM media_staged_ambiguity WHERE source_kind='object' AND source_id=OLD.ap_id; INSERT INTO media_staged_source_inputs(source_kind,source_id,payload,is_json) SELECT 'object',NEW.ap_id,coalesce(NEW.attachments_json,'[]'),1 WHERE NEW.is_local = 1; END",
+};
+const ISSUER_TABLE_SQL =
+  "CREATE TABLE takosumi_oidc_issuer (slot INTEGER PRIMARY KEY CHECK (slot = 1), issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 2048))";
+const normalizedSql = (sql) =>
+  sql
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/\s*([(),;=])\s*/gu, "$1")
+    .replace(/;$/u, "");
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const literalList = (values) => values.map(quote).join(",");
 
@@ -250,10 +271,10 @@ const literalList = (values) => values.map(quote).join(",");
 export const CORE_UPGRADE_SCHEMA_QUERY = [
   `SELECT 'migration' AS kind, '' AS owner, name, '' AS detail
    FROM yurucommu_migrations WHERE name IN (${literalList(CORE_UPGRADE_MIGRATIONS)})
-      OR name COLLATE NOCASE IN (${literalList(ISSUER_MIGRATIONS)})`,
+      OR name COLLATE NOCASE IN (${literalList([...ISSUER_MIGRATIONS, MEDIA_MIGRATION])})`,
   `SELECT type AS kind, tbl_name AS owner, name, sql AS detail
    FROM sqlite_schema WHERE name IN (${literalList(OBJECT_NAMES)})
-      OR name = 'takosumi_oidc_issuer' COLLATE NOCASE`,
+      OR name COLLATE NOCASE IN (${literalList(["takosumi_oidc_issuer", ...Object.keys(MEDIA_OBJECT_TRIGGERS)])})`,
   `SELECT 'column' AS kind, m.name AS owner, c.name, c.type AS detail
    FROM sqlite_schema AS m CROSS JOIN pragma_table_info(m.name) AS c
    WHERE m.type='table' AND m.name IN (${literalList(Object.keys(TABLE_COLUMNS))})`,
@@ -265,11 +286,10 @@ export const CORE_UPGRADE_SCHEMA_QUERY = [
    WHERE m.type='table' AND m.name IN ('notification_pushers','notification_push_jobs')`,
 ].join("\nUNION ALL\n");
 
-function fail(message) {
-  throw new Error(`Core 4.3.0 D1 preflight failed: ${message}`);
-}
-
-export function validateCoreUpgradeQueryResults(queryResults) {
+function validateCoreSchema(queryResults, coreVersion) {
+  const fail = (message) => {
+    throw new Error(`Core ${coreVersion} D1 preflight failed: ${message}`);
+  };
   if (!Array.isArray(queryResults) || queryResults.length !== 1) {
     fail("D1 API must return exactly one query result");
   }
@@ -346,16 +366,17 @@ export function validateCoreUpgradeQueryResults(queryResults) {
   // Core 4.3.1 persists an issuer fence. The currently pinned 4.3.0 Worker
   // cannot enforce it, even when only the table or only the ledger survives.
   if (
-    rows.some(
+    coreVersion === "4.3.0" &&
+    (rows.some(
       (row) =>
         row.kind === "migration" &&
         ISSUER_MIGRATIONS.includes(row.name.toLowerCase()),
     ) ||
-    rows.some(
-      (row) =>
-        row.name.toLowerCase() === "takosumi_oidc_issuer" &&
-        ["table", "view", "index", "trigger"].includes(row.kind),
-    )
+      rows.some(
+        (row) =>
+          row.name.toLowerCase() === "takosumi_oidc_issuer" &&
+          ["table", "view", "index", "trigger"].includes(row.kind),
+      ))
   ) {
     fail(
       "Core 4.3.1 issuer fence exists; this Core 4.3.0 Worker is incompatible",
@@ -364,6 +385,66 @@ export function validateCoreUpgradeQueryResults(queryResults) {
   for (const name of CORE_UPGRADE_MIGRATIONS) {
     if (find("migration", "", name).length !== 1) {
       fail(`migration ledger is missing or duplicates ${name}`);
+    }
+  }
+  // A filename-only ledger does not prove that the old media triggers survived.
+  if (
+    coreVersion === "4.3.0" &&
+    rows.some(
+      (row) =>
+        row.kind === "migration" && row.name.toLowerCase() === MEDIA_MIGRATION,
+    )
+  ) {
+    fail(
+      "Core 4.3.1 media migration exists; this Core 4.3.0 Worker is incompatible",
+    );
+  }
+  if (coreVersion === "4.3.1") {
+    for (const name of [MEDIA_MIGRATION, "0043_takosumi_oidc_issuer.sql"]) {
+      if (
+        find("migration", "", name).length !== 1 ||
+        rows.filter(
+          (row) => row.kind === "migration" && row.name.toLowerCase() === name,
+        ).length !== 1
+      )
+        fail(`migration ledger is missing or duplicates ${name}`);
+    }
+    if (
+      rows.some(
+        (row) =>
+          row.kind === "migration" &&
+          row.name.toLowerCase() === "0042_takosumi_oidc_issuer.sql",
+      )
+    ) {
+      fail("prior candidate issuer ledger needs historical custody review");
+    }
+    const issuer = find(
+      "table",
+      "takosumi_oidc_issuer",
+      "takosumi_oidc_issuer",
+    );
+    if (
+      issuer.length !== 1 ||
+      typeof issuer[0].detail !== "string" ||
+      normalizedSql(issuer[0].detail) !== normalizedSql(ISSUER_TABLE_SQL)
+    ) {
+      fail("issuer table is missing or differs from Core 4.3.1");
+    }
+  }
+  const mediaTriggers =
+    coreVersion === "4.3.0"
+      ? MEDIA_OBJECT_TRIGGERS
+      : SCOPED_MEDIA_OBJECT_TRIGGERS;
+  for (const [name, expectedSql] of Object.entries(mediaTriggers)) {
+    const trigger = find("trigger", "objects", name);
+    if (
+      trigger.length !== 1 ||
+      typeof trigger[0].detail !== "string" ||
+      normalizedSql(trigger[0].detail) !== normalizedSql(expectedSql)
+    ) {
+      fail(
+        `media object trigger ${name} is missing, changed, or partially migrated`,
+      );
     }
   }
   for (const [table, columns] of Object.entries(TABLE_COLUMNS)) {
@@ -456,10 +537,26 @@ export function validateCoreUpgradeQueryResults(queryResults) {
   ) {
     fail("delivery reconciliation due index has unexpected predicate");
   }
-  return {
-    kind: "yurucommu.core-upgrade-schema@v1",
-    migrations: [...CORE_UPGRADE_MIGRATIONS],
-    scope: "migration-0031-through-0041-prerequisites",
-    issuerFence: "absent",
-  };
+  return coreVersion === "4.3.0"
+    ? {
+        kind: "yurucommu.core-upgrade-schema@v1",
+        migrations: [...CORE_UPGRADE_MIGRATIONS],
+        scope: "migration-0031-through-0041-prerequisites",
+        issuerFence: "absent",
+      }
+    : {
+        kind: "yurucommu.core-upgrade-schema@v2",
+        migrations: [
+          ...CORE_UPGRADE_MIGRATIONS,
+          MEDIA_MIGRATION,
+          "0043_takosumi_oidc_issuer.sql",
+        ],
+        scope: "migration-0031-through-0043-prerequisites",
+        issuerFence: "present",
+      };
 }
+
+export const validateCoreUpgradeQueryResults = (results) =>
+  validateCoreSchema(results, "4.3.0");
+export const validateCore431QueryResults = (results) =>
+  validateCoreSchema(results, "4.3.1");

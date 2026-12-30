@@ -80,6 +80,8 @@
     "playwright-core": "1.55.1",
     "prettier": "^3.9.9",
     "tailwindcss": "^4.1.18",
+    "test-historical-api": "npm:@takosjp/yurucommu-api@4.3.0",
+    "test-historical-core": "npm:@takosjp/yurucommu-core@4.3.0",
     "typescript": "^5.7.0",
     "vite": "^6.4.1",
     "vite-plugin-solid": "^2.11.0",

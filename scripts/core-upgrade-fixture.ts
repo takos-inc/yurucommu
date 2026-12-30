@@ -1,9 +1,106 @@
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   CORE_UPGRADE_MIGRATIONS,
   CORE_UPGRADE_SCHEMA_QUERY,
 } from "./core-upgrade-schema.mjs";
+
+const CORE_430_MIGRATION_COUNT = 40;
+const CORE_431_SUFFIX = [
+  {
+    name: "0042_scoped_media_staged_references.sql",
+    sha256: "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+  },
+  {
+    name: "0043_takosumi_oidc_issuer.sql",
+    sha256: "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+  },
+] as const;
+
+type MigrationEntry = { name: string; sha256: string; sql: string };
+type SchemaBundle = { entries: MigrationEntry[] };
+
+function readQualifiedEntries(bundle: SchemaBundle) {
+  const entries = bundle.entries;
+  if (
+    (entries.length !== CORE_430_MIGRATION_COUNT &&
+      entries.length !== CORE_430_MIGRATION_COUNT + CORE_431_SUFFIX.length) ||
+    entries[0]?.name !== "0001_init.sql"
+  ) {
+    throw new Error("unexpected Core 4.3 migration sequence");
+  }
+
+  const core430Entries = entries.slice(0, CORE_430_MIGRATION_COUNT);
+  if (core430Entries.at(-1)?.name !== "0041_call_sessions_actor_scope.sql") {
+    throw new Error("Core 4.3.0 migration sequence is not exact");
+  }
+  for (const entry of core430Entries) {
+    const moduleSql = readFileSync(
+      new URL(
+        `../deploy/takoform/migrations/sql/${entry.name}`,
+        import.meta.url,
+      ),
+    );
+    if (
+      entry.sha256 !==
+        `sha256:${createHash("sha256").update(entry.sql).digest("hex")}` ||
+      moduleSql.toString("utf8") !== entry.sql ||
+      `sha256:${createHash("sha256").update(moduleSql).digest("hex")}` !==
+        entry.sha256
+    ) {
+      throw new Error(
+        `Core 4.3.0 migration bytes do not match repository inputs: ${entry.name}`,
+      );
+    }
+  }
+
+  if (entries.length === CORE_430_MIGRATION_COUNT) {
+    const core431Entries = CORE_431_SUFFIX.map((entry) => {
+      const sql = readFileSync(
+        new URL(
+          `./fixtures/core-431-migrations/${entry.name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      if (createHash("sha256").update(sql).digest("hex") !== entry.sha256) {
+        throw new Error(
+          `Core 4.3.1 fixture bytes differ from the pinned migration: ${entry.name}`,
+        );
+      }
+      return { ...entry, sha256: `sha256:${entry.sha256}`, sql };
+    });
+    return {
+      core430Entries,
+      core431Entries,
+    };
+  }
+
+  const core431Entries = entries.slice(CORE_430_MIGRATION_COUNT);
+  if (
+    core431Entries.some(
+      (entry, index) =>
+        entry.name !== CORE_431_SUFFIX[index].name ||
+        entry.sha256 !== `sha256:${CORE_431_SUFFIX[index].sha256}` ||
+        createHash("sha256").update(entry.sql).digest("hex") !==
+          CORE_431_SUFFIX[index].sha256,
+    )
+  ) {
+    throw new Error(
+      "Core 4.3.1 migration suffix differs from the pinned bytes",
+    );
+  }
+  return { core430Entries, core431Entries };
+}
+
+// Keep the older Worker fixture at exactly 40 pinned migrations even when the
+// installed candidate bundle also carries the two Core 4.3.1 migrations.
+export function candidate431MigrationEntries(bundle: SchemaBundle) {
+  const { core430Entries, core431Entries } = readQualifiedEntries(bundle);
+  return [...core430Entries, ...core431Entries];
+}
 
 // Read exactly the product SQL used for installation. Do not construct an
 // approximation from the requirements of the preflight under test.
@@ -21,19 +118,18 @@ export function metadataRows(
       ),
       "utf8",
     ),
-  ) as { entries: Array<{ name: string; sql: string }> };
-  const names = bundle.entries.map((entry) => entry.name);
+  ) as SchemaBundle;
+  const { core430Entries } = readQualifiedEntries(bundle);
+  const names = core430Entries.map((entry) => entry.name);
   if (
-    names.length !== 40 ||
-    names[0] !== "0001_init.sql" ||
     names.slice(-CORE_UPGRADE_MIGRATIONS.length).join() !==
-      CORE_UPGRADE_MIGRATIONS.join()
+    CORE_UPGRADE_MIGRATIONS.join()
   )
     throw new Error("unexpected Core 4.3.0 migration sequence");
   const db = new Database(":memory:");
   try {
     db.exec("PRAGMA foreign_keys = ON");
-    for (const entry of bundle.entries)
+    for (const entry of core430Entries)
       db.transaction(() => db.exec(entry.sql)).immediate();
     db.exec(
       "CREATE TABLE yurucommu_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT)",

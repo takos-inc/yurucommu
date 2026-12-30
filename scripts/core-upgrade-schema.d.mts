@@ -11,3 +11,14 @@ export type CoreUpgradeSchemaQualification = {
 export function validateCoreUpgradeQueryResults(
   queryResults: unknown,
 ): CoreUpgradeSchemaQualification;
+
+export type Core431SchemaQualification = {
+  kind: "yurucommu.core-upgrade-schema@v2";
+  migrations: string[];
+  scope: "migration-0031-through-0043-prerequisites";
+  issuerFence: "present";
+};
+
+export function validateCore431QueryResults(
+  queryResults: unknown,
+): Core431SchemaQualification;

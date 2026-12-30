@@ -109,6 +109,50 @@ async function fixture() {
   );
   await chmod(privateDir, 0o700);
   await mkdir(join(repo, "dist"), { recursive: true });
+  for (const name of ["yurucommu-core", "yurucommu-api"]) {
+    const directory = join(repo, "node_modules", "@takosjp", name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ version: "4.3.0" }),
+    );
+  }
+  await writeFile(
+    join(repo, "package.json"),
+    JSON.stringify({
+      dependencies: {
+        "@takosjp/yurucommu-core": "^4.3.0",
+        "@takosjp/yurucommu-api": "^4.3.0",
+      },
+    }),
+  );
+  await writeFile(
+    join(repo, "bun.lock"),
+    JSON.stringify({
+      workspaces: {
+        "": {
+          dependencies: {
+            "@takosjp/yurucommu-core": "^4.3.0",
+            "@takosjp/yurucommu-api": "^4.3.0",
+          },
+        },
+      },
+      packages: {
+        "@takosjp/yurucommu-core": [
+          "@takosjp/yurucommu-core@4.3.0",
+          "",
+          {},
+          "sha512-YWJjZA==",
+        ],
+        "@takosjp/yurucommu-api": [
+          "@takosjp/yurucommu-api@4.3.0",
+          "",
+          {},
+          "sha512-YWJjZA==",
+        ],
+      },
+    }),
+  );
   const config = `{
   // The production adapter accepts Wrangler's documented JSONC format.
   "name": "yurucommu",
@@ -147,6 +191,39 @@ async function cleanFixture<T>(
   } finally {
     await rm(value.repo, { recursive: true, force: true });
     await rm(value.privateDir, { recursive: true, force: true });
+  }
+}
+
+async function pinCandidate431(repo: string) {
+  for (const filename of ["package.json", "bun.lock"]) {
+    const path = join(repo, filename);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replaceAll("4.3.0", "4.3.1"),
+    );
+  }
+  const migrations = join(
+    repo,
+    "node_modules",
+    "@takosjp",
+    "yurucommu-core",
+    "migrations",
+  );
+  await mkdir(migrations, { recursive: true });
+  for (const name of ["yurucommu-core", "yurucommu-api"]) {
+    await writeFile(
+      join(repo, "node_modules", "@takosjp", name, "package.json"),
+      JSON.stringify({ version: "4.3.1" }),
+    );
+  }
+  for (const name of [
+    "0042_scoped_media_staged_references.sql",
+    "0043_takosumi_oidc_issuer.sql",
+  ]) {
+    const bytes = await readFile(
+      new URL(`./fixtures/core-431-migrations/${name}`, import.meta.url),
+    );
+    await writeFile(join(migrations, name), bytes);
   }
 }
 
@@ -288,6 +365,53 @@ function coreUpgradeMetadataRows(sql = CORE_UPGRADE_SCHEMA_QUERY) {
 }
 
 describe("production yurucommu Worker publisher", () => {
+  test("derives the schema lane from the source, registry lock, and installed Core/API", () =>
+    cleanFixture(async ({ repo, target }) => {
+      const manifestPath = join(repo, "package.json");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      manifest.dependencies["@takosjp/yurucommu-core"] = "^4.3.1";
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      let providerReads = 0;
+      const attempt = () =>
+        deployYurucommuWorker({
+          repo,
+          environment: "production",
+          commit: COMMIT,
+          target,
+          git: gitSource(),
+          check: async () => {},
+          provider: {
+            domains: async () => {
+              providerReads++;
+              return [];
+            },
+          },
+        }).catch((error: unknown) => error);
+      expect(failureOf(await attempt()).message).toContain(
+        "source, registry lock, and installed release",
+      );
+      const lockPath = join(repo, "bun.lock");
+      await writeFile(
+        lockPath,
+        (await readFile(lockPath, "utf8")).replaceAll("4.3.0", "4.3.1"),
+      );
+      manifest.dependencies["@takosjp/yurucommu-api"] = "^4.3.1";
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      for (const name of ["yurucommu-core", "yurucommu-api"]) {
+        await writeFile(
+          join(repo, "node_modules", "@takosjp", name, "package.json"),
+          JSON.stringify({ version: "4.3.1" }),
+        );
+      }
+      expect(failureOf(await attempt()).message).toContain(
+        "migration artifact 0042_scoped_media_staged_references.sql",
+      );
+      await pinCandidate431(repo);
+      expect(failureOf(await attempt()).message).toContain(
+        "old writers stopped before migrations 0042/0043",
+      );
+      expect(providerReads).toBe(0);
+    }));
   test("rejects arbitrary clean feature and detached commits before provider mutation", () =>
     cleanFixture(async ({ repo, target }) => {
       let uploads = 0;
@@ -1099,6 +1223,52 @@ describe("production yurucommu Worker publisher", () => {
               {
                 success: true,
                 results: metadataRows({ issuerFence: "both" }),
+                meta: { changed_db: false, rows_written: 0 },
+              },
+            ],
+          },
+          200,
+        ],
+        [
+          "media-ledger",
+          {
+            success: true,
+            result: [
+              {
+                success: true,
+                results: [
+                  ...metadataRows(),
+                  {
+                    kind: "migration",
+                    owner: "",
+                    name: "0042_scoped_media_staged_references.sql",
+                    detail: "",
+                  },
+                ],
+                meta: { changed_db: false, rows_written: 0 },
+              },
+            ],
+          },
+          200,
+        ],
+        [
+          "media-trigger-without-ledger",
+          {
+            success: true,
+            result: [
+              {
+                success: true,
+                results: metadataRows().map((row) =>
+                  row.name === "media_staged_objects_insert"
+                    ? {
+                        ...row,
+                        detail: String(row.detail).replace(
+                          "ON objects",
+                          "ON objects WHEN NEW.is_local = 1",
+                        ),
+                      }
+                    : row,
+                ),
                 meta: { changed_db: false, rows_written: 0 },
               },
             ],
@@ -2151,7 +2321,7 @@ describe("production yurucommu Worker publisher", () => {
 
   test("only offers the predecessor when the post-smoke DB still accepts it", () =>
     cleanFixture(async ({ repo, target }) => {
-      for (const fenceAfterDeploy of [false, true]) {
+      for (const fenceAfterDeploy of [null, "issuer", "media"] as const) {
         let activeReads = 0;
         let schemaReads = 0;
         let uploadMessage = "";
@@ -2163,7 +2333,11 @@ describe("production yurucommu Worker publisher", () => {
           assertCoreUpgradeSchema: async () => {
             schemaReads += 1;
             if (fenceAfterDeploy && schemaReads === 3)
-              throw new Error("Core 4.3.1 issuer fence exists");
+              throw new Error(
+                fenceAfterDeploy === "issuer"
+                  ? "Core 4.3.1 issuer fence exists"
+                  : "Core 4.3.1 media migration exists",
+              );
             return CORE_UPGRADE_SCHEMA_QUALIFICATION;
           },
           assertMediaDeletionSchema: async ({

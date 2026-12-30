@@ -24,6 +24,23 @@ Edge `2.0.0` Hosts fetch `Worker/2.0.0` and `SQLiteMigration/2.0.0` manifests an
 
 `deploy/takoform-edge-v2/variables.tf` pins the descriptor manifests to one exact 40-character `takos-inc/yurucommu` Git commit. Each manifest also pins its Worker and migration payload URLs to an exact source commit. The site release lane checks those Git objects against the local artifacts, rebuilds the current Worker, verifies the manifest digests, and stages the versioned yurucommu.com mirror as an archive. Runtime installs do not depend on the website mirror.
 
+### Preparing payload and descriptor commits
+
+The manifest commit and payload commit can differ. First prepare local payload files and digests with `--publication-inventory`. Raw GitHub mode returns `PENDING_DESCRIPTOR_COMMIT` with paths and SHA-256 values but no URLs or tfvars. Commit the Worker and migration payloads at an immutable payload commit `A`. Re-run preparation with `A` as the raw GitHub base so the generated manifests point to that payload commit, then commit only the generated `worker-manifest.json` and `schema-manifest.json` at descriptor commit `B`.
+
+After both commits are present in the local Yurucommu Git object store, verify the exact two-commit pair and obtain tfvars:
+
+```bash
+bun scripts/prepare-takoform-edge-v2-artifacts.ts \
+  "$TMPDIR/verified-edge-v2" \
+  "https://raw.githubusercontent.com/takos-inc/yurucommu/$PAYLOAD_COMMIT/deploy/takoform-edge-v2/artifacts/" \
+  --tfvars --descriptor-commit="$DESCRIPTOR_COMMIT"
+```
+
+`--descriptor-commit` must be one exact lowercase 40-character Git commit SHA. Verification reads local Git objects only: the payload commit must contain every referenced Worker/migration byte, and the descriptor commit must contain the generated manifest bytes. Missing objects or mismatches fail without fetching. Raw GitHub `--tfvars` is refused until this verification succeeds; default and `--publication-inventory` output remains pending and omits manifest URLs. Non-GitHub HTTPS preparation and the exported preparation API keep their existing behavior.
+
+Use `--build` to generate the Worker first, or `--worker-file=<local-path>` to prepare an already built Worker explicitly. Build diagnostics go to stderr so stdout remains one JSON document. Verification needs both commits in the local object store; a configured Git origin is not required. Other raw GitHub owners or artifact paths are rejected.
+
 Do not use a moving `main` URL in a newly generated manifest. Prepare a new payload source commit first, then point the manifest payload URLs at that commit and update the descriptor digests. Keep prior published versions in `release.lock.json` append-only; an unpublished candidate stays out of that lock until its publication readback is complete.
 
 All referenced files (`yurucommu-worker.js` and `migrations/*.sql`) and descriptor manifests (`worker-manifest.json`, `schema-manifest.json`) are committed under `deploy/takoform-edge-v2/artifacts/` so Hosts fetch them over HTTPS with HTTP `200`, zero redirects, and `identity` encoding.

@@ -1,15 +1,56 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
 import {
   CORE_UPGRADE_MIGRATIONS,
   CORE_UPGRADE_SCHEMA_QUERY,
+  validateCore431QueryResults,
   validateCoreUpgradeQueryResults,
 } from "./core-upgrade-schema.mjs";
 
-import { metadataRows } from "./core-upgrade-fixture.ts";
+import {
+  candidate431MigrationEntries,
+  metadataRows,
+} from "./core-upgrade-fixture.ts";
+import {
+  CORE_431_CUSTODY_QUERY,
+  validateCore431CustodyQueryResults,
+} from "./core-431-custody.mjs";
 
 function response(rows: unknown[], meta: Record<string, unknown> = {}) {
   return [{ success: true, results: rows, meta }];
+}
+
+function candidate431Rows() {
+  const db = new Database(":memory:");
+  try {
+    const bundle = JSON.parse(
+      readFileSync(
+        new URL(
+          "../deploy/takoform/migrations/schema-bundle.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as {
+      entries: Array<{ name: string; sha256: string; sql: string }>;
+    };
+    const entries = candidate431MigrationEntries(bundle);
+    for (const entry of entries)
+      db.transaction(() => db.exec(entry.sql)).immediate();
+    db.exec(
+      "CREATE TABLE yurucommu_migrations (name TEXT PRIMARY KEY, applied_at TEXT)",
+    );
+    const insert = db.query(
+      "INSERT INTO yurucommu_migrations(name,applied_at) VALUES (?,?)",
+    );
+    for (const entry of entries) insert.run(entry.name, "fixture");
+    return db.query(CORE_UPGRADE_SCHEMA_QUERY).all() as Array<
+      Record<string, unknown>
+    >;
+  } finally {
+    db.close();
+  }
 }
 
 describe("Core 4.3.0 D1 upgrade readiness", () => {
@@ -59,6 +100,53 @@ describe("Core 4.3.0 D1 upgrade readiness", () => {
           }),
         ),
       ).toThrow("Core 4.3.1 issuer fence exists");
+    }
+  });
+
+  test("refuses media 0042 from the ledger even without the issuer fence", () => {
+    const rows = metadataRows();
+    for (const name of [
+      "0042_scoped_media_staged_references.sql",
+      "0042_SCOPED_MEDIA_STAGED_REFERENCES.SQL",
+    ]) {
+      expect(() =>
+        validateCoreUpgradeQueryResults(
+          response([
+            ...rows,
+            { kind: "migration", owner: "", name, detail: "" },
+          ]),
+        ),
+      ).toThrow("media migration exists");
+    }
+  });
+
+  test("refuses a changed or partly applied media trigger without a ledger mark", () => {
+    const rows = metadataRows();
+    for (const name of [
+      "media_staged_objects_insert",
+      "media_staged_objects_update",
+    ]) {
+      const changed = rows.map((row) =>
+        row.kind === "trigger" && row.name === name
+          ? {
+              ...row,
+              detail: String(row.detail).replace(
+                "ON objects",
+                "ON objects WHEN NEW.is_local = 1",
+              ),
+            }
+          : row,
+      );
+      expect(() => validateCoreUpgradeQueryResults(response(changed))).toThrow(
+        `media object trigger ${name}`,
+      );
+      expect(() =>
+        validateCoreUpgradeQueryResults(
+          response(
+            rows.filter((row) => row.kind !== "trigger" || row.name !== name),
+          ),
+        ),
+      ).toThrow(`media object trigger ${name}`);
     }
   });
 
@@ -146,6 +234,142 @@ describe("Core 4.3.0 D1 upgrade readiness", () => {
       response(rows, { rows_written: "0" }),
     ]) {
       expect(() => validateCoreUpgradeQueryResults(result)).toThrow();
+    }
+  });
+});
+
+describe("Core 4.3.1 candidate D1 schema qualification", () => {
+  test("accepts only both numbered migrations, the issuer table, and scoped object triggers", () => {
+    expect(validateCore431QueryResults(response(candidate431Rows()))).toEqual({
+      kind: "yurucommu.core-upgrade-schema@v2",
+      migrations: [
+        ...CORE_UPGRADE_MIGRATIONS,
+        "0042_scoped_media_staged_references.sql",
+        "0043_takosumi_oidc_issuer.sql",
+      ],
+      scope: "migration-0031-through-0043-prerequisites",
+      issuerFence: "present",
+    });
+  });
+
+  test("refuses missing ledger/schema, a partial trigger, and malformed D1 results", () => {
+    const rows = candidate431Rows();
+    for (const name of [
+      "0042_scoped_media_staged_references.sql",
+      "0043_takosumi_oidc_issuer.sql",
+      "takosumi_oidc_issuer",
+      "media_staged_objects_insert",
+    ]) {
+      expect(() =>
+        validateCore431QueryResults(
+          response(rows.filter((row) => row.name !== name)),
+        ),
+      ).toThrow();
+    }
+    expect(() =>
+      validateCore431QueryResults(
+        response(
+          rows.map((row) =>
+            row.name === "media_staged_objects_update"
+              ? {
+                  ...row,
+                  detail: String(row.detail).replace(
+                    "WHERE NEW.is_local = 1",
+                    "WHERE 1 = 1",
+                  ),
+                }
+              : row,
+          ),
+        ),
+      ),
+    ).toThrow("media object trigger");
+    expect(() =>
+      validateCore431QueryResults(
+        response([...rows, { kind: "migration", name: null }]),
+      ),
+    ).toThrow("malformed");
+    expect(() =>
+      validateCore431QueryResults(response(rows, { rows_written: 1 })),
+    ).toThrow("write");
+    expect(() =>
+      validateCore431QueryResults(
+        response([
+          ...rows,
+          {
+            kind: "migration",
+            owner: "",
+            name: "0042_takosumi_oidc_issuer.sql",
+            detail: "",
+          },
+        ]),
+      ),
+    ).toThrow("historical custody review");
+  });
+});
+
+describe("Core 4.3.1 empty-instance custody", () => {
+  const read = (db: Database) => [
+    {
+      success: true,
+      results: db.query(CORE_431_CUSTODY_QUERY).all(),
+      meta: { changed_db: false, rows_written: 0 },
+    },
+  ];
+
+  test("accepts a fresh database with no actors or issuer registration", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(
+        "CREATE TABLE actors (takos_user_id TEXT); CREATE TABLE takosumi_oidc_issuer (slot INTEGER PRIMARY KEY, issuer TEXT NOT NULL)",
+      );
+      expect(validateCore431CustodyQueryResults(read(db))).toEqual({
+        kind: "yurucommu.core-431-empty-custody@v1",
+        status: "empty",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  test("refuses any prior actor, Takosumi subject, issuer row, or unproven D1 metadata", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(
+        "CREATE TABLE actors (takos_user_id TEXT); CREATE TABLE takosumi_oidc_issuer (slot INTEGER PRIMARY KEY, issuer TEXT NOT NULL)",
+      );
+      db.exec("INSERT INTO actors VALUES ('takos:prior')");
+      expect(() => validateCore431CustodyQueryResults(read(db))).toThrow(
+        "verified prior registered issuer",
+      );
+      db.exec("DELETE FROM actors; INSERT INTO actors VALUES (NULL)");
+      expect(() => validateCore431CustodyQueryResults(read(db))).toThrow(
+        "verified prior registered issuer",
+      );
+      db.exec(
+        "DELETE FROM actors; INSERT INTO takosumi_oidc_issuer VALUES (1, 'https://prior.example')",
+      );
+      expect(() => validateCore431CustodyQueryResults(read(db))).toThrow(
+        "already registered",
+      );
+      expect(() =>
+        validateCore431CustodyQueryResults([
+          {
+            success: true,
+            results: [{ actor_count: 0, subject_count: 0, issuer_rows: 0 }],
+          },
+        ]),
+      ).toThrow("malformed");
+      expect(() =>
+        validateCore431CustodyQueryResults([
+          {
+            success: true,
+            results: [{ actor_count: 0, subject_count: "0", issuer_rows: 0 }],
+            meta: { changed_db: false, rows_written: 0 },
+          },
+        ]),
+      ).toThrow("malformed");
+    } finally {
+      db.close();
     }
   });
 });

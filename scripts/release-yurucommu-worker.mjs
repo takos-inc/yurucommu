@@ -21,6 +21,7 @@ import {
   CORE_UPGRADE_SCHEMA_QUERY,
   validateCoreUpgradeQueryResults,
 } from "./core-upgrade-schema.mjs";
+import { pinnedReleaseCoreVersion } from "./release-core-identity.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -2046,6 +2047,12 @@ export async function deployYurucommuWorker({
     ) {
       throw new Error("source identity changed during the owner gate");
     }
+    const coreVersion = pinnedReleaseCoreVersion(repo);
+    if (coreVersion === "4.3.1") {
+      throw new Error(
+        "Core 4.3.1 code-only release cannot prove the active predecessor's old writers stopped before migrations 0042/0043. Use an activation path with a trusted writer fence and verified prior issuer custody; no upload was attempted",
+      );
+    }
     const bundlePath = resolve(repo, BUNDLE);
     if (!existsSync(bundlePath)) {
       throw new Error(`${BUNDLE} is missing after the owner gate`);
@@ -2224,7 +2231,7 @@ export async function deployYurucommuWorker({
     assertCodeOnlyVersion(previousVersion, candidateBeforeDeploy);
     await proveSelectedCode(versionId);
     // Schema publication is separate from code publication. Re-read the
-    // issuer fence immediately before promoting the 4.3.0 Worker.
+    // schema and issuer custody immediately before promoting the Worker.
     await assertCurrentCoreSchema();
 
     const deploymentMessage = `${identity}:previous:${previous.id}:${previous.versionId}`;
