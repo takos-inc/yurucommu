@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 
 interface UserAvatarProps {
   avatarUrl: string | null;
@@ -11,8 +11,6 @@ interface UserAvatarProps {
 }
 
 export function UserAvatar(props: UserAvatarProps) {
-  const getInitial = (name: string) => name.charAt(0).toUpperCase();
-
   const namedSizes: Record<string, number> = {
     small: 32,
     medium: 36,
@@ -34,6 +32,17 @@ export function UserAvatar(props: UserAvatarProps) {
           : "text-xl";
   };
 
+  const initial = () => (
+    <span
+      class={`text-neutral-300 ${fontSize()}`}
+      aria-hidden={props.decorative ? "true" : undefined}
+      role={props.decorative ? undefined : "img"}
+      aria-label={props.decorative ? undefined : props.name}
+    >
+      {Array.from(props.name.trim())[0]?.toUpperCase()}
+    </span>
+  );
+
   return (
     <div
       class={`rounded-full bg-neutral-700 flex items-center justify-center shrink-0 overflow-hidden ${
@@ -41,24 +50,23 @@ export function UserAvatar(props: UserAvatarProps) {
       }`}
       style={{ width: `${pixelSize()}px`, height: `${pixelSize()}px` }}
     >
-      <Show
-        when={props.avatarUrl}
-        fallback={
-          <span
-            class={`text-neutral-300 ${fontSize()}`}
-            aria-hidden={props.decorative ? "true" : undefined}
-          >
-            {getInitial(props.name)}
-          </span>
-        }
-      >
-        <img
-          src={props.avatarUrl!}
-          alt={props.decorative ? "" : props.name}
-          loading="lazy"
-          decoding="async"
-          class="w-full h-full object-cover"
-        />
+      <Show keyed when={props.avatarUrl} fallback={initial()}>
+        {(url) => {
+          // Each URL owns its error state, including after an avatar change.
+          const [failed, setFailed] = createSignal(false);
+          return (
+            <Show when={!failed()} fallback={initial()}>
+              <img
+                src={url}
+                alt={props.decorative ? "" : props.name}
+                loading="lazy"
+                decoding="async"
+                class="w-full h-full object-cover"
+                onError={() => setFailed(true)}
+              />
+            </Show>
+          );
+        }}
       </Show>
     </div>
   );

@@ -103,7 +103,7 @@ export function QRCodeModal(props: QRCodeModalProps) {
   return (
     <Portal>
       <div
-        class="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4 text-white"
+        class="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-3 sm:p-4 text-white"
         onClick={(e) => {
           if (e.target === e.currentTarget) props.onClose();
         }}
@@ -124,10 +124,10 @@ export function QRCodeModal(props: QRCodeModalProps) {
           role="dialog"
           aria-modal="true"
           aria-label={t("qr.title")}
-          class="bg-neutral-900 rounded-2xl w-full max-w-md overflow-hidden"
+          class="bg-neutral-900 rounded-2xl w-full max-w-md max-h-full overflow-y-auto overscroll-contain scroll-pt-16"
         >
           {/* Header */}
-          <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-800">
+          <div class="sticky top-0 z-10 flex items-center justify-between bg-neutral-900 px-4 py-1.5 border-b border-neutral-800">
             <h2 class="text-lg font-bold text-white">{t("qr.title")}</h2>
             <button
               type="button"
@@ -183,7 +183,7 @@ export function QRCodeModal(props: QRCodeModalProps) {
           </div>
 
           {/* Content */}
-          <div class="p-6">
+          <div class="p-4 sm:p-6">
             <Show
               when={tab() === "myqr"}
               fallback={
@@ -208,7 +208,7 @@ export function QRCodeModal(props: QRCodeModalProps) {
                         }
                         size={80}
                       />
-                      <div class="text-center">
+                      <div class="max-w-full text-center wrap-anywhere">
                         <div class="font-bold text-white text-xl">
                           {scanResult()!.name ||
                             scanResult()!.preferred_username}
@@ -303,19 +303,22 @@ export function QRCodeModal(props: QRCodeModalProps) {
               }
             >
               {/* My QR Code */}
-              <div class="flex flex-col items-center space-y-6">
+              <div class="flex flex-col items-center space-y-4">
                 {/* User Info */}
-                <div class="flex flex-col items-center gap-2">
+                <div class="flex w-full items-center justify-center gap-3">
                   <UserAvatar
                     avatarUrl={props.actor.icon_url}
                     name={props.actor.name || props.actor.preferred_username}
-                    size={64}
+                    size={44}
+                    decorative
                   />
-                  <div class="text-center">
-                    <div class="font-bold text-white text-lg">
+                  <div class="min-w-0 wrap-anywhere">
+                    <div class="font-bold text-white">
                       {props.actor.name || props.actor.preferred_username}
                     </div>
-                    <div class="text-neutral-500">@{props.actor.username}</div>
+                    <div class="select-all text-sm text-neutral-300">
+                      @{props.actor.username}
+                    </div>
                   </div>
                 </div>
 

@@ -420,30 +420,33 @@ export function SearchPage() {
                   <For each={searchUsersResult()}>
                     {(user) => (
                       <div class="flex items-center gap-3 px-4 py-3 border-b border-neutral-800 hover:bg-neutral-800/40 transition-colors">
-                        <A href={`/profile/${encodeURIComponent(user.ap_id)}`}>
-                          <UserAvatar
-                            avatarUrl={user.icon_url}
-                            name={user.name || user.preferred_username}
-                            size={48}
-                          />
-                        </A>
                         <div class="flex-1 min-w-0">
                           <A
                             href={`/profile/${encodeURIComponent(user.ap_id)}`}
-                            class="hover:underline"
+                            class="group flex items-center gap-3"
+                            aria-label={user.name || user.preferred_username}
+                            aria-description={`@${user.username}`}
                           >
-                            <div class="font-bold text-white truncate">
-                              {user.name || user.preferred_username}
+                            <UserAvatar
+                              avatarUrl={user.icon_url}
+                              name={user.name || user.preferred_username}
+                              size={48}
+                              decorative
+                            />
+                            <div class="flex-1 min-w-0">
+                              <div class="font-bold text-white truncate group-hover:underline">
+                                {user.name || user.preferred_username}
+                              </div>
+                              <div class="text-neutral-500 truncate">
+                                @{user.username}
+                              </div>
+                              <Show when={user.summary}>
+                                <div class="text-sm text-neutral-400 truncate mt-1">
+                                  {user.summary}
+                                </div>
+                              </Show>
                             </div>
                           </A>
-                          <div class="text-neutral-500 truncate">
-                            @{user.username}
-                          </div>
-                          <Show when={user.summary}>
-                            <div class="text-sm text-neutral-400 truncate mt-1">
-                              {user.summary}
-                            </div>
-                          </Show>
                         </div>
                         <Show
                           when={

@@ -79,12 +79,17 @@ export function ProfileSummary(props: ProfileSummaryProps) {
     <>
       {/* Header Image */}
       <div class="h-32 md:h-48 bg-neutral-800 relative">
-        <Show when={props.profile.header_url}>
-          <img
-            src={props.profile.header_url ?? undefined}
-            alt=""
-            class="w-full h-full object-cover"
-          />
+        <Show keyed when={props.profile.header_url}>
+          {(url) => (
+            <img
+              src={url}
+              alt=""
+              class="w-full h-full object-cover"
+              onError={(event) => {
+                event.currentTarget.hidden = true;
+              }}
+            />
+          )}
         </Show>
       </div>
 
@@ -181,7 +186,7 @@ export function ProfileSummary(props: ProfileSummaryProps) {
         </div>
 
         {/* Name & federated handle (user@domain, shown prominently) */}
-        <div class="mb-3">
+        <div class="mb-3 wrap-anywhere">
           <div class="text-xl font-bold text-white">
             {props.profile.name || props.profile.preferred_username}
           </div>
@@ -195,7 +200,7 @@ export function ProfileSummary(props: ProfileSummaryProps) {
 
         {/* Account-migration banner: this account has moved elsewhere. */}
         <Show when={props.profile.moved_to}>
-          <div class="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+          <div class="mb-3 wrap-anywhere rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
             {props
               .t("profile.movedToBanner")
               .replace("{handle}", movedToHandle(props.profile.moved_to!))}
@@ -204,7 +209,7 @@ export function ProfileSummary(props: ProfileSummaryProps) {
 
         {/* Bio */}
         <Show when={props.profile.summary}>
-          <p class="text-neutral-200 mb-3 whitespace-pre-wrap">
+          <p class="text-neutral-200 mb-3 whitespace-pre-wrap wrap-anywhere">
             {props.profile.summary}
           </p>
         </Show>

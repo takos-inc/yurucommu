@@ -43,7 +43,7 @@ export function ProfileHeader(props: ProfileHeaderProps) {
     <header class="sticky top-0 bg-neutral-900/80 backdrop-blur-sm border-b border-neutral-800 z-10">
       <div class="flex items-center justify-between px-4 py-1.5">
         {/* Left: Back button (only when viewing another's profile) */}
-        <div class="w-11">
+        <div class="w-11 shrink-0">
           <Show when={props.showBack}>
             {/* Back to where the profile was opened from (知り合い, a
                 community's members, a post): it always went home. Opened
@@ -81,7 +81,7 @@ export function ProfileHeader(props: ProfileHeaderProps) {
         </h1>
 
         {/* Right: QR / share (own profile) */}
-        <div class="flex w-11 justify-end">
+        <div class="flex w-11 shrink-0 justify-end">
           <Show when={props.isOwnProfile}>
             <button
               type="button"

@@ -226,6 +226,59 @@ async function hasNoHorizontalOverflow(page) {
   );
 }
 
+async function checkSmallProfileQr(page) {
+  const open = page.getByRole("button", {
+    name: "QRコードを表示",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "QRコード", exact: true });
+  const close = dialog.getByRole("button", { name: "閉じる", exact: true });
+  const share = dialog.getByRole("button", { name: "共有", exact: true });
+  const code = dialog.locator('svg[role="img"]');
+  const original = page.viewportSize();
+  try {
+    for (const [width, height] of [
+      [320, 568],
+      [568, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await open.click();
+      await code.waitFor({ state: "visible" });
+      requireEffect(
+        await dialog.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return (
+            box.top >= 0 &&
+            box.bottom <= innerHeight &&
+            box.left >= 0 &&
+            box.right <= innerWidth &&
+            el.scrollWidth <= el.clientWidth
+          );
+        }),
+        `profile QR sheet exceeds ${width}x${height}`,
+      );
+      await code.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const qr = await code.boundingBox();
+      const top = await close.boundingBox();
+      requireEffect(
+        qr &&
+          top &&
+          qr.width >= 200 &&
+          qr.height >= 200 &&
+          qr.y >= top.y + top.height &&
+          qr.y + qr.height <= height,
+        "the full QR code must be visible above the fold or after scrolling",
+      );
+      // Check the actual tap target without opening the OS share sheet.
+      await share.click({ trial: true });
+      await close.click();
+      await dialog.waitFor({ state: "detached" });
+    }
+  } finally {
+    await page.setViewportSize(original);
+  }
+}
+
 export async function qualifyBrowserFeed({
   page,
   worker,
@@ -757,6 +810,8 @@ export async function qualifyBrowserFeed({
     "mobile own-profile view has horizontal overflow at 390px",
   );
   mark("browser-feed-and-own-profile-mobile-390-no-horizontal-overflow");
+  await checkSmallProfileQr(page);
+  mark("browser-profile-qr-portrait-landscape-share-and-close");
 
   return {
     ownerApId: actorApId,
