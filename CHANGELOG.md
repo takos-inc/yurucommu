@@ -2,19 +2,31 @@
 
 ## Unreleased
 
-## 2.5.6 - Release candidate
+## 2.5.6 - 2026-12-31
 
+- **Before updating an instance that already has Takosumi sign-in users**,
+  register the original issuer once in its database, as described in the
+  [Core migration guide](https://github.com/takos-inc/yurucommu-core/blob/v4.3.2/migrations/README.md).
+  Without it, data and current sessions stay intact, but nobody, including the
+  owner, can sign in with Takosumi again after signing out. Leave the instance
+  on its current version if you cannot verify the original issuer or run that
+  statement. New installations need no step.
+- **Set `encryption_key` explicitly when using the root OpenTofu module.** It is
+  no longer generated. If an earlier version generated it, read that value from
+  the existing state and pass the same one; a different key cannot decrypt
+  stored data.
 - Verify the video processing files when loading them for the first time.
 - Limit retained Docker KV data and reject malformed static asset paths.
 - Direct users to the app owner if their sign-in provider needs verification.
   An ordinary login failure still offers a manual retry.
-- Build the Worker from the published Core/API `4.3.2` pair, with a verified
-  data-preserving update from the immutable `v2.2.0` Worker.
+- Build the Worker from the published Core/API `4.3.2` pair. The update check
+  from the immutable `v2.2.0` Worker keeps existing data; it registers the
+  Takosumi issuer as described above.
 - Answer `404` for a deleted local account, hide private accounts in the actor
   list from people without a relationship to them, and clear the rows left under
   a freed handle when it is registered again.
-- Add migrations `0042` (scoped staged-media references) and `0043` (Takosumi
-  sign-in issuer). Once they are applied, do not reactivate a Worker built from
+- Add seven migrations, `0037` through `0043`. Once `0042` (scoped staged-media
+  references) and `0043` (Takosumi sign-in issuer) are applied, do not reactivate a Worker built from
   Core `4.3.0` or earlier on that database; repair forward with a newer version.
 - Keep profile identities and QR actions usable on small displays.
 - Keep the published release and Edge v2 artifact history append-only. The
