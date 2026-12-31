@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  untrack,
   type Accessor,
 } from "solid-js";
 import type { Params, SearchParams } from "@solidjs/router";
@@ -105,6 +106,10 @@ export function createDMContactSelection() {
       ),
     );
 
+    // The URL already names the open conversation. Selecting it again would hand
+    // the chat panel a new `contact` object, which reloads the thread.
+    const isOpen = (apId: string) => untrack(selectedContact)?.ap_id === apId;
+
     // Resolve a contactId that is not present in the loaded contact list by
     // fetching the actor/community directly. This turns an otherwise silent
     // dead-end (e.g. a brand-new thread, or a freshly reached community) into
@@ -114,8 +119,9 @@ export function createDMContactSelection() {
       setNotFound(false);
       try {
         const contact = await fetchDMContact(vcId);
-        // Guard against a stale resolve if the URL changed while in flight.
-        if (validContactId() !== vcId) return;
+        // Ignore this answer if the URL changed while it was in flight, or if an
+        // overlapping lookup already opened the conversation.
+        if (validContactId() !== vcId || isOpen(vcId)) return;
         if (contact) {
           setSelectedContact(contact);
         } else {
@@ -123,7 +129,7 @@ export function createDMContactSelection() {
           setNotFound(true);
         }
       } catch (e) {
-        if (validContactId() !== vcId) return;
+        if (validContactId() !== vcId || isOpen(vcId)) return;
         console.error("Failed to resolve contact:", e);
         setSelectedContact(null);
         setNotFound(true);
@@ -147,6 +153,12 @@ export function createDMContactSelection() {
         if (selectedContact()?.ap_id !== contact.ap_id) {
           setSelectedContact(contact);
         }
+      } else if (isOpen(vcId)) {
+        // Every list refresh lands here for a contact outside the list. Keep
+        // the open thread: a repeated lookup would clear its messages, and a
+        // failed one would close it with the draft.
+        setNotFound(false);
+        setResolving(false);
       } else {
         void resolveDeepLink(vcId);
       }

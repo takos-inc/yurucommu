@@ -28,6 +28,9 @@
 - Add seven migrations, `0037` through `0043`. Once `0042` (scoped staged-media
   references) and `0043` (Takosumi sign-in issuer) are applied, do not reactivate a Worker built from
   Core `4.3.0` or earlier on that database; repair forward with a newer version.
+- Keep an open conversation, its messages, and its draft in place when the
+  contact list refreshes. A conversation with someone outside the list used to
+  reload every time.
 - Keep profile identities and QR actions usable on small displays.
 - Keep the published release and Edge v2 artifact history append-only. The
   next Edge v2 artifact candidate stays outside `release.lock.json` until its

@@ -2,6 +2,7 @@
 // snapshots come from the disposable Worker. The contact lookup case is synthetic.
 
 import { createHash, randomUUID } from "node:crypto";
+import { rateResetWaitMs } from "./release-browser-rate-limit.mjs";
 
 const TIMEOUT = 20_000;
 const POLL_TIMEOUT = 45_000;
@@ -428,13 +429,8 @@ async function verifyAuthCapacity(worker, origin, rootCookie, actorApId) {
     JSON.stringify({ limit, remaining, resetAt }),
   );
   evidence.headers = { limit, remaining, resetAt };
-  const waitMs = Math.max(0, resetAt * 1_000 - Date.now() + 10);
-  if (remaining <= 3 && waitMs > 0) {
-    need(
-      waitMs <= 60_000,
-      "public-auth-capacity-reset-window-at-most-60-seconds",
-      `${waitMs}`,
-    );
+  const waitMs = rateResetWaitMs(resetAt);
+  if (remaining <= 3) {
     evidence.resetWaitMs = waitMs;
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     const afterReset = await read();
@@ -482,13 +478,8 @@ async function verifyDMCapacity(worker, origin, rootCookie, actorApId) {
     "public-dm-capacity-has-limit-600-and-reset-headers",
     JSON.stringify({ limit, remaining, resetAt }),
   );
-  const waitMs = Math.max(0, resetAt * 1_000 - Date.now() + 10);
-  if (remaining < 80 && waitMs > 0) {
-    need(
-      waitMs <= 60_000,
-      "public-dm-capacity-reset-window-at-most-60-seconds",
-      `${waitMs}`,
-    );
+  const waitMs = rateResetWaitMs(resetAt);
+  if (remaining < 80) {
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     const reset = await workerRequest(
       worker,
@@ -512,7 +503,7 @@ async function verifyDMCapacity(worker, origin, rootCookie, actorApId) {
     limit,
     remaining,
     resetAt,
-    waitMs: waitMs && remaining < 80 ? waitMs : 0,
+    waitMs: remaining < 80 ? waitMs : 0,
   };
 }
 
@@ -538,13 +529,8 @@ async function respectDMBudgetBetweenWrites(worker, origin, rootCookie) {
     "dm-write-budget-has-public-remaining-and-reset",
   );
   if (remaining <= 2) {
-    const waitMs = Math.max(0, resetAt * 1_000 - Date.now() + 10);
-    need(
-      waitMs <= 60_000,
-      "dm-write-budget-reset-window-at-most-60-seconds",
-      `${waitMs}`,
-    );
-    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const waitMs = rateResetWaitMs(resetAt);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
     const reset = await workerRequest(
       worker,
       origin,
@@ -596,6 +582,8 @@ async function newPage(browser, origin, rootCookie) {
     const probe = (window.__dmHistoryOrderProbe = {
       consumed: [],
       contactLookup: null,
+      contactLookupUrls: [],
+      contactListReads: [],
     });
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (...args) => {
@@ -612,8 +600,14 @@ async function newPage(browser, origin, rootCookie) {
         isGet && requestUrl.href === probe.contactLookup?.url
           ? probe.contactLookup
           : null;
+      const contactList =
+        isGet && requestUrl.pathname === "/api/dm/contacts"
+          ? probe.contactListReads
+          : null;
+      if (isGet && requestUrl.pathname.startsWith("/api/dm/contact/"))
+        probe.contactLookupUrls.push(requestUrl.href);
       let record;
-      if (isHistoryRead || contactLookup) {
+      if (isHistoryRead || contactLookup || contactList) {
         record = {
           url: requestUrl.href,
           status: null,
@@ -623,7 +617,7 @@ async function newPage(browser, origin, rootCookie) {
           bodyReadDone: false,
           cloneBodyDone: false,
         };
-        (contactLookup?.consumed ?? probe.consumed).push(record);
+        (contactList ?? contactLookup?.consumed ?? probe.consumed).push(record);
       }
       try {
         const response = await originalFetch(...args);
@@ -637,7 +631,8 @@ async function newPage(browser, origin, rootCookie) {
               record.bodyReadStarted = true;
               try {
                 const body = await originalRead(...readArgs);
-                if (contactLookup) record.bodyReadSucceeded = true;
+                if (contactLookup || contactList)
+                  record.bodyReadSucceeded = true;
                 return body;
               } finally {
                 record.bodyReadDone = true;
@@ -995,6 +990,47 @@ async function runLateContactLookup(page, origin) {
       timeout: remaining(),
     });
     await empty.waitFor({ state: "visible", timeout: remaining() });
+
+    // The contact list refreshes on its own every 30 seconds and on returning
+    // to the tab. For a contact outside that list, a refresh must not look the
+    // contact up again: that replaced the thread with its loading state.
+    const beforeRefresh = await page.evaluate(() => {
+      const probe = window.__dmHistoryOrderProbe;
+      const seen = {
+        lookups: probe.contactLookupUrls.length,
+        listReads: probe.contactListReads.length,
+      };
+      document.dispatchEvent(new Event("visibilitychange"));
+      return seen;
+    });
+    // Wait until the application has read the refreshed list, then let it act.
+    await page.waitForFunction(
+      (reads) =>
+        window.__dmHistoryOrderProbe.contactListReads
+          .slice(reads)
+          .some((read) => read.status === 200 && read.bodyReadSucceeded),
+      beforeRefresh.listReads,
+      { timeout: remaining() },
+    );
+    const lookupsAfterRefresh = await bounded(
+      page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                done(window.__dmHistoryOrderProbe.contactLookupUrls.length),
+              ),
+            ),
+          ),
+      ),
+      "contact-list-refresh-render",
+      remaining(),
+    );
+    need(
+      lookupsAfterRefresh === beforeRefresh.lookups,
+      "contact-list-refresh-reloaded-open-conversation",
+      `${beforeRefresh.lookups}->${lookupsAfterRefresh}`,
+    );
     const before = await expectedView(remaining());
     requireCurrent(before, "current-contact-visible-before-older-response");
 
