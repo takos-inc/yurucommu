@@ -77,7 +77,7 @@ jobs:
           bun -e '
             const result = await Bun.file(Bun.argv.at(-1)).json();
             const schema = await Bun.file("deploy/takoform/migrations/schema-bundle.json").json();
-            const bound = schema.entries.some(row => row.name === "0042_takosumi_oidc_issuer.sql");
+            const bound = schema.entries.some(row => /^004[23]_takosumi_oidc_issuer\.sql$/u.test(row.name));
             const expected = bound ? 16 : 12;
             if (result.kind !== "yurucommu.native-session-update-continuity@v1" ||
               result.status !== "PASSED" ||
