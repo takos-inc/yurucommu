@@ -8,11 +8,12 @@
 - Limit retained Docker KV data and reject malformed static asset paths.
 - Direct users to the app owner if their sign-in provider needs verification.
   An ordinary login failure still offers a manual retry.
-- Prepare the next Worker release from the published Core/API `4.3.0` pair,
-  with a verified data-preserving update from the immutable `v2.2.0` Worker.
-- The published `4.3.0` pair does not include Core main's later D1 `IN`-query
-  chunking change (`45f3b1f82`); full Store stability still depends on a paired
-  public Core/API release containing that fix.
+- Build the Worker from the published Core/API `4.3.1` pair, with a verified
+  data-preserving update from the immutable `v2.2.0` Worker.
+- Add migrations `0042` (scoped staged-media references) and `0043` (Takosumi
+  sign-in issuer). Once they are applied, do not reactivate a Worker built from
+  Core `4.3.0` or earlier on that database; repair forward with a newer version.
+- Keep profile identities and QR actions usable on small displays.
 - Keep the published release and Edge v2 artifact history append-only. The
   next Edge v2 artifact candidate stays outside `release.lock.json` until its
   immutable publication and readback are complete.

@@ -264,7 +264,7 @@ variable "worker_bundle_url" {
 variable "worker_bundle_sha256" {
   description = "Expected SHA-256 assertion for an explicit worker_bundle_url or local worker_bundle_path. Accepts lowercase hex or sha256:<hex>. When worker_bundle_url is empty and worker_release_tag selects release.lock.json, a supplied value must equal that pin."
   type        = string
-  default     = "sha256:37aad32e54c6938063105ff16275f4e6d4ad2873c0b550d60f6a4e93fd368c35"
+  default     = "sha256:bb8a69e53b2a4f6613b99d56da4369be829d4c34061211ba64f123b50e74a6fd"
 
   validation {
     condition     = trimspace(var.worker_bundle_sha256) == "" || can(regex("^(sha256:)?[a-f0-9]{64}$", trimspace(var.worker_bundle_sha256)))
