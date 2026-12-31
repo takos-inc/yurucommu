@@ -1,1 +1,3 @@
-export function pinnedReleaseCoreVersion(repo: string): "4.3.0" | "4.3.1";
+export function pinnedReleaseCoreVersion(
+  repo: string,
+): "4.3.0" | "4.3.1" | "4.3.2";

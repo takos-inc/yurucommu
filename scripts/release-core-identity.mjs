@@ -28,7 +28,7 @@ export function pinnedReleaseCoreVersion(repo) {
     const declared = manifest.dependencies?.[name];
     const entry = lockfile.packages?.[name];
     if (
-      !/^(?:4\.3\.0|4\.3\.1)$/u.test(locked ?? "") ||
+      !/^4\.3\.[0-2]$/u.test(locked ?? "") ||
       installed !== locked ||
       (declared !== locked && declared !== `^${locked}`) ||
       lockfile.workspaces?.[""]?.dependencies?.[name] !== declared ||
@@ -52,7 +52,7 @@ export function pinnedReleaseCoreVersion(repo) {
     "yurucommu-core",
     "migrations",
   );
-  if (versions[0] === "4.3.1") {
+  if (versions[0] !== "4.3.0") {
     for (const [name, expected] of Object.entries(CANDIDATE_MIGRATIONS)) {
       const path = join(migrations, name);
       if (
@@ -61,7 +61,7 @@ export function pinnedReleaseCoreVersion(repo) {
           expected
       ) {
         throw new Error(
-          `Core 4.3.1 migration artifact ${name} does not match the reviewed candidate`,
+          `Core ${versions[0]} migration artifact ${name} does not match the reviewed candidate`,
         );
       }
     }

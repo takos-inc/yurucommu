@@ -2048,9 +2048,9 @@ export async function deployYurucommuWorker({
       throw new Error("source identity changed during the owner gate");
     }
     const coreVersion = pinnedReleaseCoreVersion(repo);
-    if (coreVersion === "4.3.1") {
+    if (coreVersion !== "4.3.0") {
       throw new Error(
-        "Core 4.3.1 code-only release cannot prove the active predecessor's old writers stopped before migrations 0042/0043. Use an activation path with a trusted writer fence and verified prior issuer custody; no upload was attempted",
+        `Core ${coreVersion} code-only release cannot prove the active predecessor's old writers stopped before migrations 0042/0043. Use an activation path with a trusted writer fence and verified prior issuer custody; no upload was attempted`,
       );
     }
     const bundlePath = resolve(repo, BUNDLE);

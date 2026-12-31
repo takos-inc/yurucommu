@@ -51,6 +51,12 @@ const qualifiedCoreSchemas = {
     count: 42,
     lastMigration: "0043_takosumi_oidc_issuer.sql",
   },
+  "4.3.2": {
+    lockIntegrity:
+      "sha512-56KZLNMuKrA8QiRDP/77Q7GF8pBMomwmQDkwg9Twz1p9AZc2HSmDlt7T+rKchrHXGFR1mL1tbKcnzIrWNte2hg==",
+    count: 42,
+    lastMigration: "0043_takosumi_oidc_issuer.sql",
+  },
 } as const;
 const core431MigrationDigests = {
   "0042_scoped_media_staged_references.sql":
@@ -133,7 +139,7 @@ describe("Takosumi relational schema bundle", () => {
     expect(sourceNames).toHaveLength(release!.count);
     expect(bundle.entries.map((entry) => entry.name)).toEqual(sourceNames);
 
-    if (provenance.lockedVersion === "4.3.1") {
+    if (provenance.lockedVersion !== "4.3.0") {
       expect(
         bundle.entries.slice(-2).map(({ name, sha256 }) => [name, sha256]),
       ).toEqual(Object.entries(core431MigrationDigests));

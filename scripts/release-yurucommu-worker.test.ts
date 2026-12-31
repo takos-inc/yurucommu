@@ -194,12 +194,12 @@ async function cleanFixture<T>(
   }
 }
 
-async function pinCandidate431(repo: string) {
+async function pinCandidate(repo: string, version: "4.3.1" | "4.3.2") {
   for (const filename of ["package.json", "bun.lock"]) {
     const path = join(repo, filename);
     await writeFile(
       path,
-      (await readFile(path, "utf8")).replaceAll("4.3.0", "4.3.1"),
+      (await readFile(path, "utf8")).replaceAll("4.3.0", version),
     );
   }
   const migrations = join(
@@ -213,7 +213,7 @@ async function pinCandidate431(repo: string) {
   for (const name of ["yurucommu-core", "yurucommu-api"]) {
     await writeFile(
       join(repo, "node_modules", "@takosjp", name, "package.json"),
-      JSON.stringify({ version: "4.3.1" }),
+      JSON.stringify({ version }),
     );
   }
   for (const name of [
@@ -365,53 +365,56 @@ function coreUpgradeMetadataRows(sql = CORE_UPGRADE_SCHEMA_QUERY) {
 }
 
 describe("production yurucommu Worker publisher", () => {
-  test("derives the schema lane from the source, registry lock, and installed Core/API", () =>
-    cleanFixture(async ({ repo, target }) => {
-      const manifestPath = join(repo, "package.json");
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-      manifest.dependencies["@takosjp/yurucommu-core"] = "^4.3.1";
-      await writeFile(manifestPath, JSON.stringify(manifest));
-      let providerReads = 0;
-      const attempt = () =>
-        deployYurucommuWorker({
-          repo,
-          environment: "production",
-          commit: COMMIT,
-          target,
-          git: gitSource(),
-          check: async () => {},
-          provider: {
-            domains: async () => {
-              providerReads++;
-              return [];
+  test.each(["4.3.1", "4.3.2"] as const)(
+    "derives the schema lane and refuses a code-only release of Core/API %s",
+    (version) =>
+      cleanFixture(async ({ repo, target }) => {
+        const manifestPath = join(repo, "package.json");
+        const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+        manifest.dependencies["@takosjp/yurucommu-core"] = `^${version}`;
+        await writeFile(manifestPath, JSON.stringify(manifest));
+        let providerReads = 0;
+        const attempt = () =>
+          deployYurucommuWorker({
+            repo,
+            environment: "production",
+            commit: COMMIT,
+            target,
+            git: gitSource(),
+            check: async () => {},
+            provider: {
+              domains: async () => {
+                providerReads++;
+                return [];
+              },
             },
-          },
-        }).catch((error: unknown) => error);
-      expect(failureOf(await attempt()).message).toContain(
-        "source, registry lock, and installed release",
-      );
-      const lockPath = join(repo, "bun.lock");
-      await writeFile(
-        lockPath,
-        (await readFile(lockPath, "utf8")).replaceAll("4.3.0", "4.3.1"),
-      );
-      manifest.dependencies["@takosjp/yurucommu-api"] = "^4.3.1";
-      await writeFile(manifestPath, JSON.stringify(manifest));
-      for (const name of ["yurucommu-core", "yurucommu-api"]) {
-        await writeFile(
-          join(repo, "node_modules", "@takosjp", name, "package.json"),
-          JSON.stringify({ version: "4.3.1" }),
+          }).catch((error: unknown) => error);
+        expect(failureOf(await attempt()).message).toContain(
+          "source, registry lock, and installed release",
         );
-      }
-      expect(failureOf(await attempt()).message).toContain(
-        "migration artifact 0042_scoped_media_staged_references.sql",
-      );
-      await pinCandidate431(repo);
-      expect(failureOf(await attempt()).message).toContain(
-        "old writers stopped before migrations 0042/0043",
-      );
-      expect(providerReads).toBe(0);
-    }));
+        const lockPath = join(repo, "bun.lock");
+        await writeFile(
+          lockPath,
+          (await readFile(lockPath, "utf8")).replaceAll("4.3.0", version),
+        );
+        manifest.dependencies["@takosjp/yurucommu-api"] = `^${version}`;
+        await writeFile(manifestPath, JSON.stringify(manifest));
+        for (const name of ["yurucommu-core", "yurucommu-api"]) {
+          await writeFile(
+            join(repo, "node_modules", "@takosjp", name, "package.json"),
+            JSON.stringify({ version }),
+          );
+        }
+        expect(failureOf(await attempt()).message).toContain(
+          "migration artifact 0042_scoped_media_staged_references.sql",
+        );
+        await pinCandidate(repo, version);
+        expect(failureOf(await attempt()).message).toContain(
+          `Core ${version} code-only release cannot prove the active predecessor's old writers stopped before migrations 0042/0043`,
+        );
+        expect(providerReads).toBe(0);
+      }),
+  );
   test("rejects arbitrary clean feature and detached commits before provider mutation", () =>
     cleanFixture(async ({ repo, target }) => {
       let uploads = 0;

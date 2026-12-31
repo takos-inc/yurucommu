@@ -8,8 +8,11 @@
 - Limit retained Docker KV data and reject malformed static asset paths.
 - Direct users to the app owner if their sign-in provider needs verification.
   An ordinary login failure still offers a manual retry.
-- Build the Worker from the published Core/API `4.3.1` pair, with a verified
+- Build the Worker from the published Core/API `4.3.2` pair, with a verified
   data-preserving update from the immutable `v2.2.0` Worker.
+- Answer `404` for a deleted local account, hide private accounts in the actor
+  list from people without a relationship to them, and clear the rows left under
+  a freed handle when it is registered again.
 - Add migrations `0042` (scoped staged-media references) and `0043` (Takosumi
   sign-in issuer). Once they are applied, do not reactivate a Worker built from
   Core `4.3.0` or earlier on that database; repair forward with a newer version.

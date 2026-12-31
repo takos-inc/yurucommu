@@ -50,6 +50,23 @@ const CORE_SCHEMA_RELEASES = {
       ],
     ],
   },
+  "4.3.2": {
+    coreIntegrity:
+      "sha512-56KZLNMuKrA8QiRDP/77Q7GF8pBMomwmQDkwg9Twz1p9AZc2HSmDlt7T+rKchrHXGFR1mL1tbKcnzIrWNte2hg==",
+    apiIntegrity:
+      "sha512-Wj6My6qZr9qwtpgxMm3IrcpTnVcft/U+eRrd/v+V8BgVh2RMTs82vVhI671wCjBp3Vybx13tTlDlG4Loa2ugvw==",
+    migrationCount: 42,
+    suffix: [
+      [
+        "migrations/0042_scoped_media_staged_references.sql",
+        "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+      ],
+      [
+        "migrations/0043_takosumi_oidc_issuer.sql",
+        "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+      ],
+    ],
+  },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
   "8494dc330a058b226e401a4b9a985c2d6aeef67a0f33f3c5c948701ad178d137";
@@ -395,13 +412,13 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
       entries: Array<{ name: string; sha256: string; sql: string }>;
     };
     expect(schemaBundle.entries).toHaveLength(release!.migrationCount);
-    if (coreVersion === "4.3.1") {
+    if (coreVersion !== "4.3.0") {
       expect(
         schemaBundle.entries
           .slice(-2)
           .map(({ name, sha256 }) => [name, sha256]),
       ).toEqual(
-        CORE_SCHEMA_RELEASES["4.3.1"].suffix.map(([path, digest]) => [
+        CORE_SCHEMA_RELEASES["4.3.2"].suffix.map(([path, digest]) => [
           path.slice("migrations/".length),
           `sha256:${digest}`,
         ]),
@@ -465,9 +482,9 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     ).toBe("50ea5c8243d36fea1bd2e1ec8fe2754591c6f8ab53ca8c55775cd4ad458e9f30");
     expect(
       checkedInSchema.files.slice(-2).map(({ path, sha256 }) => [path, sha256]),
-    ).toEqual(CORE_SCHEMA_RELEASES["4.3.1"].suffix.map((entry) => [...entry]));
+    ).toEqual(CORE_SCHEMA_RELEASES["4.3.2"].suffix.map((entry) => [...entry]));
     expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
-      coreVersion === "4.3.1",
+      coreVersion === "4.3.2",
     );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
