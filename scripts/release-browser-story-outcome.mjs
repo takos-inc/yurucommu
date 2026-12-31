@@ -321,7 +321,7 @@ export async function qualifyBrowserStoryOutcome({
     const routeResult = await bounded(committed, "Story commit");
     requireEffect(
       !(routeResult instanceof Error) && workerResponse?.status() === 201,
-      `real Story creation returned ${workerResponse?.status()}`,
+      `real Story creation returned ${routeResult instanceof Error ? routeResult.message : workerResponse?.status()}`,
     );
     const story = workerBody?.story;
     requireEffect(

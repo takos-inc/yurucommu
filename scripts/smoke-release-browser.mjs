@@ -8,6 +8,7 @@ import process from "node:process";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { useFreshRelayConnections } from "./release-browser-relay.mjs";
 import { Miniflare } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { qualifyBrowserFeed } from "./release-browser-feed.mjs";
@@ -1237,6 +1238,7 @@ async function main() {
   let result;
   const cleanupFailures = [];
   try {
+    useFreshRelayConnections();
     browser = await chromium.launch({
       executablePath: chromePath,
       headless: true,
