@@ -1,3 +1,4 @@
+import { rateResetWaitMs } from "./release-browser-rate-limit.mjs";
 import { createHash } from "node:crypto";
 export { createSettingsSignoutIssuer } from "./release-browser-settings-signout.mjs";
 
@@ -524,9 +525,8 @@ async function respectAuthBudgetBetweenCases(budget) {
     budget.limit > 0 && Number.isFinite(budget.resetAt) && budget.resetAt > 0,
     "auth-budget-reset-header-required",
   );
-  const waitMs = Math.max(0, budget.resetAt * 1_000 - Date.now() + 10);
-  need(waitMs <= 60_000, "auth-budget-spacing-deadline");
-  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  const waitMs = rateResetWaitMs(budget.resetAt);
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
   return {
     ...budget,
     waitMs,
