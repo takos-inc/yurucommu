@@ -52,7 +52,7 @@ const CORE_SCHEMA_RELEASES = {
   },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
-  "7f311c38f63e4da370c746ee0e767fbc349993895b03fcbdb60ca13025c69685";
+  "8494dc330a058b226e401a4b9a985c2d6aeef67a0f33f3c5c948701ad178d137";
 
 const publishedWorker = JSON.parse(
   await readFile(new URL("worker-manifest.json", edgeArtifactDir), "utf8"),
@@ -450,12 +450,24 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     ) as {
       files: Array<{ path: string; sha256: string; url: string }>;
     };
-    expect(checkedInSchema.files).toHaveLength(40);
-    expect(checkedInSchema.files.at(-1)?.path).toBe(
-      "migrations/0041_call_sessions_actor_scope.sql",
-    );
+    // The first 40 payloads are the ones already pinned by earlier candidates;
+    // a new release may only append to them.
+    expect(checkedInSchema.files).toHaveLength(42);
+    expect(
+      createHash("sha256")
+        .update(
+          checkedInSchema.files
+            .slice(0, 40)
+            .map(({ path, sha256 }) => `${path}:${sha256}\n`)
+            .join(""),
+        )
+        .digest("hex"),
+    ).toBe("50ea5c8243d36fea1bd2e1ec8fe2754591c6f8ab53ca8c55775cd4ad458e9f30");
+    expect(
+      checkedInSchema.files.slice(-2).map(({ path, sha256 }) => [path, sha256]),
+    ).toEqual(CORE_SCHEMA_RELEASES["4.3.1"].suffix.map((entry) => [...entry]));
     expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
-      coreVersion === "4.3.0",
+      coreVersion === "4.3.1",
     );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),
