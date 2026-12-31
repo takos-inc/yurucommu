@@ -67,6 +67,23 @@ const CORE_SCHEMA_RELEASES = {
       ],
     ],
   },
+  "4.3.4": {
+    coreIntegrity:
+      "sha512-W2B7MOjIIxsKAg4oAWamLRFqRir7yYeTt0cGKLHdjNdMv9ilGbf1wOmhYIHptuq8MZNCaOdeH8M1PZ/BiS7TBA==",
+    apiIntegrity:
+      "sha512-CaheKSjLAHhKpPm/vSOABxRyu5RWFWfKricGPxgQkHafnL7jzFXleGsHOSMqvO6eLwFozIJaQY+mExpEIQ0f+A==",
+    migrationCount: 42,
+    suffix: [
+      [
+        "migrations/0042_scoped_media_staged_references.sql",
+        "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+      ],
+      [
+        "migrations/0043_takosumi_oidc_issuer.sql",
+        "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+      ],
+    ],
+  },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
   "bb0f7bb9ec5b2e890279014fecdba3246156affe520acb123f4c8f4acdffa034";
@@ -418,7 +435,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
           .slice(-2)
           .map(({ name, sha256 }) => [name, sha256]),
       ).toEqual(
-        CORE_SCHEMA_RELEASES["4.3.2"].suffix.map(([path, digest]) => [
+        CORE_SCHEMA_RELEASES["4.3.4"].suffix.map(([path, digest]) => [
           path.slice("migrations/".length),
           `sha256:${digest}`,
         ]),
@@ -482,9 +499,9 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     ).toBe("50ea5c8243d36fea1bd2e1ec8fe2754591c6f8ab53ca8c55775cd4ad458e9f30");
     expect(
       checkedInSchema.files.slice(-2).map(({ path, sha256 }) => [path, sha256]),
-    ).toEqual(CORE_SCHEMA_RELEASES["4.3.2"].suffix.map((entry) => [...entry]));
+    ).toEqual(CORE_SCHEMA_RELEASES["4.3.4"].suffix.map((entry) => [...entry]));
     expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
-      coreVersion === "4.3.2",
+      coreVersion === "4.3.4",
     );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),

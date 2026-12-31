@@ -57,6 +57,12 @@ const qualifiedCoreSchemas = {
     count: 42,
     lastMigration: "0043_takosumi_oidc_issuer.sql",
   },
+  "4.3.4": {
+    lockIntegrity:
+      "sha512-W2B7MOjIIxsKAg4oAWamLRFqRir7yYeTt0cGKLHdjNdMv9ilGbf1wOmhYIHptuq8MZNCaOdeH8M1PZ/BiS7TBA==",
+    count: 42,
+    lastMigration: "0043_takosumi_oidc_issuer.sql",
+  },
 } as const;
 const core431MigrationDigests = {
   "0042_scoped_media_staged_references.sql":

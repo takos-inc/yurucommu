@@ -28,7 +28,7 @@ export function pinnedReleaseCoreVersion(repo) {
     const declared = manifest.dependencies?.[name];
     const entry = lockfile.packages?.[name];
     if (
-      !/^4\.3\.[0-2]$/u.test(locked ?? "") ||
+      !/^4\.3\.[0-24]$/u.test(locked ?? "") ||
       installed !== locked ||
       (declared !== locked && declared !== `^${locked}`) ||
       lockfile.workspaces?.[""]?.dependencies?.[name] !== declared ||
