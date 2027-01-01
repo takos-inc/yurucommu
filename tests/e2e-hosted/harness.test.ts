@@ -41,7 +41,7 @@ const coreVersion = pinnedReleaseCoreVersion(PRODUCT_ROOT);
 const expectedMigrationCount =
   coreVersion === "4.3.0"
     ? 40
-    : ["4.3.5", "4.3.6", "4.3.7"].includes(coreVersion)
+    : ["4.3.5", "4.3.6", "4.3.7", "4.3.8"].includes(coreVersion)
       ? 43
       : 42;
 const expectedArtifactCount = 2 + 1 + expectedMigrationCount;
