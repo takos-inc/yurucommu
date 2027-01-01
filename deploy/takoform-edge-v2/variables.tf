@@ -34,7 +34,7 @@ variable "app_url" {
 variable "worker_manifest_url" {
   description = "Public HTTPS URL of the Worker/2.0.0 code manifest JSON (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/1d47b85e5c2043b674ce3c5dc594cdcac56104d8/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/2a447efb5aabfba7f1d4d64252d26ce537faaf3e/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
   nullable    = false
 
   validation {
@@ -51,7 +51,7 @@ variable "worker_manifest_url" {
 variable "worker_manifest_sha256" {
   description = "Lowercase 64-hex SHA-256 digest of the Worker/2.0.0 code manifest JSON bytes."
   type        = string
-  default     = "248247d50a5ad9a34856c0d0c18771a3d06ed800b46ef427904db303a91e880d"
+  default     = "ee01b5d283a6a8c330ce7da6693a1dfca65bc735f2164167a30053dbe27e1dba"
   nullable    = false
 
   validation {
@@ -63,7 +63,7 @@ variable "worker_manifest_sha256" {
 variable "schema_manifest_url" {
   description = "Public HTTPS URL of the SQLiteMigration/2.0.0 manifest JSON (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/1d47b85e5c2043b674ce3c5dc594cdcac56104d8/deploy/takoform-edge-v2/artifacts/schema-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/yurucommu/2a447efb5aabfba7f1d4d64252d26ce537faaf3e/deploy/takoform-edge-v2/artifacts/schema-manifest.json"
   nullable    = false
 
   validation {
@@ -80,7 +80,7 @@ variable "schema_manifest_url" {
 variable "schema_manifest_sha256" {
   description = "Lowercase 64-hex SHA-256 digest of the SQLiteMigration/2.0.0 manifest JSON bytes."
   type        = string
-  default     = "9928f57593fd62c454a95b95ce298071f9077071ba9ab4528f62cf624f0cfadc"
+  default     = "2cc14c351049615da40545bd109bf2e6331edbe5ba86b8ccda16dc19595037ee"
   nullable    = false
 
   validation {
