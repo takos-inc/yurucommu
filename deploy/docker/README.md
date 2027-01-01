@@ -1,6 +1,6 @@
 # Self-Hosting Yurucommu with Docker Compose
 
-Run Yurucommu as a single non-root (`bun`) container backed by SQLite WAL and local disk storage on a persistent Docker volume (`/data`). The product-owned Bun entrypoint (`deploy/docker/server.ts`) applies `@takosjp/yurucommu-core` migrations on startup, enforces fail-closed secret and auth checks, and serves the Yurucommu wire identity and document security policy.
+Run Yurucommu as a single non-root (`bun`) container backed by SQLite WAL and local disk storage on a persistent Docker volume (`/data`). The product-owned Bun entrypoint (`deploy/docker/server.ts`) applies `@takosjp/yurucommu-core` migrations on startup, runs the regular clean-up at startup and then every hour, enforces fail-closed secret and auth checks, and serves the Yurucommu wire identity and document security policy.
 
 ## Quick Start
 
