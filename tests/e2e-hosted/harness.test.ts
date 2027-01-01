@@ -39,7 +39,11 @@ const runId = "staging-yuru-123456789abc";
 // Two manifests, one Worker and all SQL files from the locked Core release.
 const coreVersion = pinnedReleaseCoreVersion(PRODUCT_ROOT);
 const expectedMigrationCount =
-  coreVersion === "4.3.0" ? 40 : coreVersion === "4.3.5" ? 43 : 42;
+  coreVersion === "4.3.0"
+    ? 40
+    : ["4.3.5", "4.3.6"].includes(coreVersion)
+      ? 43
+      : 42;
 const expectedArtifactCount = 2 + 1 + expectedMigrationCount;
 const target: Target = {
   hostOrigin: "https://host-staging.unit.takos.jp",
