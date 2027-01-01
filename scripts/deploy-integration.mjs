@@ -22,7 +22,7 @@ const PREFIX = "yurucommu-ga-20261012-0938";
 const TAG = "v2.4.1";
 // Historical immutable Worker provenance is not a schema upgrade authority.
 // Add a new release only after its published bytes and embedded Core/API pair
-// have been independently read back. The v2.5.10 candidate has no release pin.
+// have been independently read back. The v2.5.11 candidate has no release pin.
 const PUBLISHED_WORKER_CORE_VERSIONS = Object.freeze({ "v2.4.1": "4.1.14" });
 const INTEGRATION_SCHEMA_CORE_VERSION = "4.3.0";
 const PHASES = new Set([
