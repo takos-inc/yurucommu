@@ -405,9 +405,11 @@ exit 1
 }
 
 describe("release version", () => {
-  test("keeps the next release candidate separate from authoritative published pins", () => {
+  test("records the published release with its tag commit", () => {
     expect(packageVersion).toBe("2.5.10");
-    expect(releaseLock.releases[packageTag]).toBeUndefined();
+    expect(releaseLock.releases[packageTag]?.commit).toBe(
+      "bf6a1ff46ae4f769e351c87e578635628686ee3a",
+    );
     expect(releaseLock.releases["v2.5.9"]?.commit).toBe(
       "ce9a7f791758bed76ba0084c13ced3eb2a7f41e6",
     );
