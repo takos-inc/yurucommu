@@ -2,7 +2,7 @@
 
 ## Current release candidate
 
-The v2.5.11 candidate uses Core/API 4.3.7 with 43 SQL files. The code-only
+The published v2.5.11 uses Core/API 4.3.7 with 43 SQL files. The code-only
 publishers refuse it before upload, and the isolated install path accepts only
 a Core/API 4.3.0 checkout with 40 SQL files, so neither can activate it.
 For a 4.3.0 checkout, the code-only preflight verifies the active database and
@@ -13,9 +13,9 @@ ledger. For a verified 32-entry prefix it validates eight remaining batches,
 0034 through 0041, with a readback after each. Do not use that recovery path
 on another database or after an uncertain write.
 
-The isolated peer still pins the v2.4.1 Worker built with Core/API 4.1.14.
-The release lock does not contain a matching immutable v2.5.11 Worker.
-The integration command refuses this combination before provisioning.
+The release lock names the published v2.5.11 Worker. The isolated peer still
+pins the v2.4.1 Worker built with Core/API 4.1.14, so the integration command
+refuses this combination before provisioning.
 To qualify a new target, verify the published Worker and its Core/API pair,
 update the target and release pins together, and rehearse the complete
 schema and application on an isolated database. The historical procedures
