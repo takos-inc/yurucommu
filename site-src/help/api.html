@@ -176,7 +176,10 @@ Content-Type: application/json
         <p>
           <code>POST /api/apps/:name/deploy</code>
           は通常の利用者セッションではなく、<code>apps:deploy</code>
-          スコープを持つOAuthアクセストークンを使います。このトークンと、モバイルログインで返るセッショントークンは交換できません。
+          スコープを持つOAuthアクセストークンを使います。このトークンと、モバイルログインで返るセッショントークンは交換できません。条件は<a
+            href="#deploy-app"
+            >アプリを配置するAPI</a
+          >を参照してください。
         </p>
 
         <h2>4. アカウントの切り替え</h2>
@@ -596,11 +599,14 @@ const dmPath =
         </p>
 
         <h2>10. アプリを配置するAPI</h2>
-        <h3>POST /api/apps/:name/deploy</h3>
+        <h3 id="deploy-app">POST /api/apps/:name/deploy</h3>
         <p>
           <strong>認証:</strong>
           <code>apps:deploy</code> スコープを持つOAuthアクセストークンを
           <code>Authorization: Bearer ...</code> で送ります。
+        </p>
+        <p>
+          先に、このインスタンスへOIDCでサインインし、アカウントを持っている必要があります。トークンは、そのサインインに使うissuerが、このインスタンスのOIDCクライアントに発行したものに限ります。
         </p>
         <p><strong>body:</strong></p>
         <pre tabindex="0"><code>{
@@ -614,21 +620,87 @@ const dmPath =
 }</code></pre>
         <p>
           <code>content</code>
-          はBase64です。1回のリクエストで送れるファイルは最大1000件です。
+          はBase64です。1回のリクエストで送れるファイルは最大1000件です。書き込む前にすべてのファイルの
+          <code>path</code>、<code>content</code>、<code>contentType</code>
+          を検査し、1件でも不正なら何も書き込みません。
+        </p>
+        <p>
+          Docker版の保存先は、<code>.meta.json</code> で終わるpath、<code
+            >\</code
+          >
+          を含むpath、<code>./a</code> や
+          <code>a//b</code> のようなpathを保存できません。その場合は途中で
+          <code>500</code>
+          になり、先に書き込んだファイルは残ります。
         </p>
         <p><strong>成功レスポンス:</strong></p>
         <pre tabindex="0"><code>{
   "url": "https://social.example.com/hosted/oauth-subject/my-app/",
   "files": 1
 }</code></pre>
-        <p>
-          <strong>主なエラー:</strong>
-          <code>401 unauthorized</code> / <code>invalid_token</code>、<code
-            >403 insufficient_scope</code
-          >、不正なbodyの
-          <code>400 invalid_request</code>、ストレージを利用できない場合の
-          <code>503 object_storage_unavailable</code> です。
-        </p>
+        <p>配置したファイルは、アカウントを削除すると一緒に削除されます。</p>
+        <p><strong>主なエラー:</strong></p>
+        <div
+          class="docs-table-scroll"
+          role="region"
+          tabindex="0"
+          aria-label="表：アプリを配置するAPIの主なエラー"
+        >
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>応答</th>
+                <th>原因</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>400 invalid_request</code></td>
+                <td>アプリ名、またはbodyのファイルが不正</td>
+              </tr>
+              <tr>
+                <td><code>401 unauthorized</code></td>
+                <td>トークンがない</td>
+              </tr>
+              <tr>
+                <td><code>401 invalid_token</code></td>
+                <td>
+                  トークンが無効、または別のクライアントや別のissuerのもの
+                </td>
+              </tr>
+              <tr>
+                <td><code>403 insufficient_scope</code></td>
+                <td><code>apps:deploy</code> スコープがない</td>
+              </tr>
+              <tr>
+                <td><code>403 forbidden</code></td>
+                <td>トークンの本人のアカウントが、このインスタンスにない</td>
+              </tr>
+              <tr>
+                <td><code>403 oidc_issuer_unavailable</code></td>
+                <td>
+                  まだ誰もOIDCでサインインしていない、または設定中のissuerが、サインインに使ってきたissuerと違う
+                </td>
+              </tr>
+              <tr>
+                <td><code>409 ACCOUNT_DELETION_CONFLICT</code></td>
+                <td>アカウントを削除中</td>
+              </tr>
+              <tr>
+                <td><code>500 server_error</code></td>
+                <td>
+                  運用者がOIDCクライアントの秘密鍵を設定していない、またはトークンを確認できない
+                </td>
+              </tr>
+              <tr>
+                <td><code>503 object_storage_unavailable</code></td>
+                <td>
+                  ストレージを利用できない、またはファイルの一覧に対応していない
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <h2>ActivityPubとの関係</h2>
         <p>
