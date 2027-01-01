@@ -37,7 +37,14 @@ describe("historical update issuer migration", () => {
     expect(issuerMigrationForCore("4.4.0", current)).toBe(
       "0043_takosumi_oidc_issuer.sql",
     );
-    for (const version of ["4.3.1", "4.3.2", "4.3.4", "4.4.0", "5.0.0"]) {
+    for (const version of [
+      "4.3.1",
+      "4.3.2",
+      "4.3.4",
+      "4.3.5",
+      "4.4.0",
+      "5.0.0",
+    ]) {
       expect(() => issuerMigrationForCore(version, entries())).toThrow(
         "core-4-3-1-issuer-migration-required",
       );

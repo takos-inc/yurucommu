@@ -10,6 +10,7 @@ import {
 
 import {
   candidate431MigrationEntries,
+  candidate435MigrationEntries,
   metadataRows,
 } from "./core-upgrade-fixture.ts";
 import {
@@ -21,7 +22,10 @@ function response(rows: unknown[], meta: Record<string, unknown> = {}) {
   return [{ success: true, results: rows, meta }];
 }
 
-function candidate431Rows() {
+function candidateRows(
+  selectEntries: typeof candidate431MigrationEntries,
+  lastMigration: string,
+) {
   const db = new Database(":memory:");
   try {
     const bundle = JSON.parse(
@@ -35,7 +39,8 @@ function candidate431Rows() {
     ) as {
       entries: Array<{ name: string; sha256: string; sql: string }>;
     };
-    const entries = candidate431MigrationEntries(bundle);
+    const entries = selectEntries(bundle);
+    expect(entries.at(-1)?.name).toBe(lastMigration);
     for (const entry of entries)
       db.transaction(() => db.exec(entry.sql)).immediate();
     db.exec(
@@ -52,6 +57,14 @@ function candidate431Rows() {
     db.close();
   }
 }
+
+const candidate431Rows = () =>
+  candidateRows(candidate431MigrationEntries, "0043_takosumi_oidc_issuer.sql");
+const candidate435Rows = () =>
+  candidateRows(
+    candidate435MigrationEntries,
+    "0044_former_recipient_names.sql",
+  );
 
 describe("Core 4.3.0 D1 upgrade readiness", () => {
   test("accepts the bounded target metadata shape", () => {
@@ -239,6 +252,12 @@ describe("Core 4.3.0 D1 upgrade readiness", () => {
 });
 
 describe("Core 4.3.1 candidate D1 schema qualification", () => {
+  test("keeps the same qualification after the Core 4.3.5 migration", () => {
+    expect(validateCore431QueryResults(response(candidate435Rows()))).toEqual(
+      validateCore431QueryResults(response(candidate431Rows())),
+    );
+  });
+
   test("accepts only both numbered migrations, the issuer table, and scoped object triggers", () => {
     expect(validateCore431QueryResults(response(candidate431Rows()))).toEqual({
       kind: "yurucommu.core-upgrade-schema@v2",

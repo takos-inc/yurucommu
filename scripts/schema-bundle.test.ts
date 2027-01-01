@@ -63,12 +63,23 @@ const qualifiedCoreSchemas = {
     count: 42,
     lastMigration: "0043_takosumi_oidc_issuer.sql",
   },
+  "4.3.5": {
+    lockIntegrity:
+      "sha512-J6YsZPBXHRwZR5b61UuQLUhCRO+NON63Pig64No7JDtRt8DVHlvZ2aiBlENR9Aedjs6XQ1tQkjXcq1+fiFYt9Q==",
+    count: 43,
+    lastMigration: "0044_former_recipient_names.sql",
+  },
 } as const;
 const core431MigrationDigests = {
   "0042_scoped_media_staged_references.sql":
     "sha256:cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
   "0043_takosumi_oidc_issuer.sql":
     "sha256:ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+} as const;
+const core435MigrationDigests = {
+  ...core431MigrationDigests,
+  "0044_former_recipient_names.sql":
+    "sha256:3ebbd26613e0f5fe3a49cd37d8d4860e93de265fffaee58b2093f978341e139f",
 } as const;
 
 describe("Takosumi relational schema bundle", () => {
@@ -147,8 +158,14 @@ describe("Takosumi relational schema bundle", () => {
 
     if (provenance.lockedVersion !== "4.3.0") {
       expect(
-        bundle.entries.slice(-2).map(({ name, sha256 }) => [name, sha256]),
-      ).toEqual(Object.entries(core431MigrationDigests));
+        bundle.entries.slice(40).map(({ name, sha256 }) => [name, sha256]),
+      ).toEqual(
+        Object.entries(
+          provenance.lockedVersion === "4.3.5"
+            ? core435MigrationDigests
+            : core431MigrationDigests,
+        ),
+      );
     }
   });
 

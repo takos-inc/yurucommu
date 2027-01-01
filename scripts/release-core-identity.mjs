@@ -4,11 +4,20 @@ import { join } from "node:path";
 import { lockedPackageVersion } from "./check-core-release.mjs";
 
 const PACKAGES = ["@takosjp/yurucommu-core", "@takosjp/yurucommu-api"];
+// `since` is the first 4.3 patch release that ships the migration.
 const CANDIDATE_MIGRATIONS = {
-  "0042_scoped_media_staged_references.sql":
-    "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
-  "0043_takosumi_oidc_issuer.sql":
-    "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+  "0042_scoped_media_staged_references.sql": {
+    since: 1,
+    sha256: "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+  },
+  "0043_takosumi_oidc_issuer.sql": {
+    since: 1,
+    sha256: "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+  },
+  "0044_former_recipient_names.sql": {
+    since: 5,
+    sha256: "3ebbd26613e0f5fe3a49cd37d8d4860e93de265fffaee58b2093f978341e139f",
+  },
 };
 
 // Called only after the owner gate has built the bundle from this worktree.
@@ -28,7 +37,7 @@ export function pinnedReleaseCoreVersion(repo) {
     const declared = manifest.dependencies?.[name];
     const entry = lockfile.packages?.[name];
     if (
-      !/^4\.3\.[0-24]$/u.test(locked ?? "") ||
+      !/^4\.3\.[0-245]$/u.test(locked ?? "") ||
       installed !== locked ||
       (declared !== locked && declared !== `^${locked}`) ||
       lockfile.workspaces?.[""]?.dependencies?.[name] !== declared ||
@@ -52,27 +61,25 @@ export function pinnedReleaseCoreVersion(repo) {
     "yurucommu-core",
     "migrations",
   );
-  if (versions[0] !== "4.3.0") {
-    for (const [name, expected] of Object.entries(CANDIDATE_MIGRATIONS)) {
-      const path = join(migrations, name);
-      if (
-        !existsSync(path) ||
-        createHash("sha256").update(readFileSync(path)).digest("hex") !==
-          expected
-      ) {
+  const patch = Number(versions[0].split(".")[2]);
+  for (const [name, { since, sha256 }] of Object.entries(
+    CANDIDATE_MIGRATIONS,
+  )) {
+    const path = join(migrations, name);
+    if (patch < since) {
+      if (existsSync(path)) {
         throw new Error(
-          `Core ${versions[0]} migration artifact ${name} does not match the reviewed candidate`,
+          `Core ${versions[0]} installation contains a later migration artifact`,
         );
       }
+    } else if (
+      !existsSync(path) ||
+      createHash("sha256").update(readFileSync(path)).digest("hex") !== sha256
+    ) {
+      throw new Error(
+        `Core ${versions[0]} migration artifact ${name} does not match the reviewed candidate`,
+      );
     }
-  } else if (
-    Object.keys(CANDIDATE_MIGRATIONS).some((name) =>
-      existsSync(join(migrations, name)),
-    )
-  ) {
-    throw new Error(
-      "Core 4.3.0 installation contains a later migration artifact",
-    );
   }
   return versions[0];
 }

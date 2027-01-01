@@ -37,8 +37,9 @@ import { HttpV2Port, type HostedArtifactBytePort } from "./v2-port.ts";
 
 const runId = "staging-yuru-123456789abc";
 // Two manifests, one Worker and all SQL files from the locked Core release.
+const coreVersion = pinnedReleaseCoreVersion(PRODUCT_ROOT);
 const expectedMigrationCount =
-  pinnedReleaseCoreVersion(PRODUCT_ROOT) === "4.3.0" ? 40 : 42;
+  coreVersion === "4.3.0" ? 40 : coreVersion === "4.3.5" ? 43 : 42;
 const expectedArtifactCount = 2 + 1 + expectedMigrationCount;
 const target: Target = {
   hostOrigin: "https://host-staging.unit.takos.jp",

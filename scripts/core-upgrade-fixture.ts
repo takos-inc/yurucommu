@@ -18,6 +18,12 @@ const CORE_431_SUFFIX = [
     sha256: "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
   },
 ] as const;
+const CORE_435_SUFFIX = [
+  {
+    name: "0044_former_recipient_names.sql",
+    sha256: "3ebbd26613e0f5fe3a49cd37d8d4860e93de265fffaee58b2093f978341e139f",
+  },
+] as const;
 
 type MigrationEntry = { name: string; sha256: string; sql: string };
 type SchemaBundle = { entries: MigrationEntry[] };
@@ -25,8 +31,13 @@ type SchemaBundle = { entries: MigrationEntry[] };
 function readQualifiedEntries(bundle: SchemaBundle) {
   const entries = bundle.entries;
   if (
-    (entries.length !== CORE_430_MIGRATION_COUNT &&
-      entries.length !== CORE_430_MIGRATION_COUNT + CORE_431_SUFFIX.length) ||
+    ![
+      CORE_430_MIGRATION_COUNT,
+      CORE_430_MIGRATION_COUNT + CORE_431_SUFFIX.length,
+      CORE_430_MIGRATION_COUNT +
+        CORE_431_SUFFIX.length +
+        CORE_435_SUFFIX.length,
+    ].includes(entries.length) ||
     entries[0]?.name !== "0001_init.sql"
   ) {
     throw new Error("unexpected Core 4.3 migration sequence");
@@ -75,31 +86,45 @@ function readQualifiedEntries(bundle: SchemaBundle) {
     return {
       core430Entries,
       core431Entries,
+      core435Entries: [],
     };
   }
 
-  const core431Entries = entries.slice(CORE_430_MIGRATION_COUNT);
+  const laterEntries = entries.slice(CORE_430_MIGRATION_COUNT);
+  const laterPins = [...CORE_431_SUFFIX, ...CORE_435_SUFFIX];
   if (
-    core431Entries.some(
+    laterEntries.some(
       (entry, index) =>
-        entry.name !== CORE_431_SUFFIX[index].name ||
-        entry.sha256 !== `sha256:${CORE_431_SUFFIX[index].sha256}` ||
+        entry.name !== laterPins[index].name ||
+        entry.sha256 !== `sha256:${laterPins[index].sha256}` ||
         createHash("sha256").update(entry.sql).digest("hex") !==
-          CORE_431_SUFFIX[index].sha256,
+          laterPins[index].sha256,
     )
   ) {
     throw new Error(
-      "Core 4.3.1 migration suffix differs from the pinned bytes",
+      "Core migration suffix after 4.3.0 differs from the pinned bytes",
     );
   }
-  return { core430Entries, core431Entries };
+  return {
+    core430Entries,
+    core431Entries: laterEntries.slice(0, CORE_431_SUFFIX.length),
+    core435Entries: laterEntries.slice(CORE_431_SUFFIX.length),
+  };
 }
 
 // Keep the older Worker fixture at exactly 40 pinned migrations even when the
-// installed candidate bundle also carries the two Core 4.3.1 migrations.
+// installed candidate bundle also carries the later Core migrations.
 export function candidate431MigrationEntries(bundle: SchemaBundle) {
   const { core430Entries, core431Entries } = readQualifiedEntries(bundle);
   return [...core430Entries, ...core431Entries];
+}
+
+// Migration 0044 only rewrites rows, so the 4.3.1 schema qualification must
+// still hold on a database that has it.
+export function candidate435MigrationEntries(bundle: SchemaBundle) {
+  const { core430Entries, core431Entries, core435Entries } =
+    readQualifiedEntries(bundle);
+  return [...core430Entries, ...core431Entries, ...core435Entries];
 }
 
 // Read exactly the product SQL used for installation. Do not construct an

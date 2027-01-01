@@ -196,7 +196,7 @@ async function cleanFixture<T>(
 
 async function pinCandidate(
   repo: string,
-  version: "4.3.1" | "4.3.2" | "4.3.4",
+  version: "4.3.1" | "4.3.2" | "4.3.4" | "4.3.5",
 ) {
   for (const filename of ["package.json", "bun.lock"]) {
     const path = join(repo, filename);
@@ -227,6 +227,15 @@ async function pinCandidate(
       new URL(`./fixtures/core-431-migrations/${name}`, import.meta.url),
     );
     await writeFile(join(migrations, name), bytes);
+  }
+  if (version === "4.3.5") {
+    const name = "0044_former_recipient_names.sql";
+    await writeFile(
+      join(migrations, name),
+      await readFile(
+        new URL(`../deploy/takoform/migrations/sql/${name}`, import.meta.url),
+      ),
+    );
   }
 }
 
@@ -368,7 +377,7 @@ function coreUpgradeMetadataRows(sql = CORE_UPGRADE_SCHEMA_QUERY) {
 }
 
 describe("production yurucommu Worker publisher", () => {
-  test.each(["4.3.1", "4.3.2", "4.3.4"] as const)(
+  test.each(["4.3.1", "4.3.2", "4.3.4", "4.3.5"] as const)(
     "derives the schema lane and refuses a code-only release of Core/API %s",
     (version) =>
       cleanFixture(async ({ repo, target }) => {

@@ -84,6 +84,27 @@ const CORE_SCHEMA_RELEASES = {
       ],
     ],
   },
+  "4.3.5": {
+    coreIntegrity:
+      "sha512-J6YsZPBXHRwZR5b61UuQLUhCRO+NON63Pig64No7JDtRt8DVHlvZ2aiBlENR9Aedjs6XQ1tQkjXcq1+fiFYt9Q==",
+    apiIntegrity:
+      "sha512-WYRO4P594CI+Fuk9wjGzP1P7mdz7eBjgWkR+KvieowIfFZg09XUiPF/HYjDAK942h1RdU0JrIWGeThCZkfcxNg==",
+    migrationCount: 43,
+    suffix: [
+      [
+        "migrations/0042_scoped_media_staged_references.sql",
+        "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+      ],
+      [
+        "migrations/0043_takosumi_oidc_issuer.sql",
+        "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+      ],
+      [
+        "migrations/0044_former_recipient_names.sql",
+        "3ebbd26613e0f5fe3a49cd37d8d4860e93de265fffaee58b2093f978341e139f",
+      ],
+    ],
+  },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
   "5e94f2c1fd16bbd73d33a2bbb8ea17b350bb3322cfa5c12bbb95de819e5359fc";
@@ -432,10 +453,10 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     if (coreVersion !== "4.3.0") {
       expect(
         schemaBundle.entries
-          .slice(-2)
+          .slice(40)
           .map(({ name, sha256 }) => [name, sha256]),
       ).toEqual(
-        CORE_SCHEMA_RELEASES["4.3.4"].suffix.map(([path, digest]) => [
+        CORE_SCHEMA_RELEASES["4.3.5"].suffix.map(([path, digest]) => [
           path.slice("migrations/".length),
           `sha256:${digest}`,
         ]),
@@ -486,7 +507,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     };
     // The first 40 payloads are the ones already pinned by earlier candidates;
     // a new release may only append to them.
-    expect(checkedInSchema.files).toHaveLength(42);
+    expect(checkedInSchema.files).toHaveLength(43);
     expect(
       createHash("sha256")
         .update(
@@ -498,10 +519,10 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
         .digest("hex"),
     ).toBe("50ea5c8243d36fea1bd2e1ec8fe2754591c6f8ab53ca8c55775cd4ad458e9f30");
     expect(
-      checkedInSchema.files.slice(-2).map(({ path, sha256 }) => [path, sha256]),
-    ).toEqual(CORE_SCHEMA_RELEASES["4.3.4"].suffix.map((entry) => [...entry]));
+      checkedInSchema.files.slice(40).map(({ path, sha256 }) => [path, sha256]),
+    ).toEqual(CORE_SCHEMA_RELEASES["4.3.5"].suffix.map((entry) => [...entry]));
     expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
-      coreVersion === "4.3.4",
+      coreVersion === "4.3.5",
     );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),

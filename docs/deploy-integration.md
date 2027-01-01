@@ -2,7 +2,7 @@
 
 ## Current release candidate
 
-The v2.5.7 candidate uses Core/API 4.3.4 with 42 SQL files. The code-only
+The v2.5.8 candidate uses Core/API 4.3.5 with 43 SQL files. The code-only
 publishers refuse it before upload, and the isolated install path accepts only
 a Core/API 4.3.0 checkout with 40 SQL files, so neither can activate it.
 For a 4.3.0 checkout, the code-only preflight verifies the active database and
@@ -14,7 +14,7 @@ ledger. For a verified 32-entry prefix it validates eight remaining batches,
 on another database or after an uncertain write.
 
 The isolated peer still pins the v2.4.1 Worker built with Core/API 4.1.14.
-The release lock does not contain a matching immutable v2.5.7 Worker.
+The release lock does not contain a matching immutable v2.5.8 Worker.
 The integration command refuses this combination before provisioning.
 To qualify a new target, verify the published Worker and its Core/API pair,
 update the target and release pins together, and rehearse the complete
