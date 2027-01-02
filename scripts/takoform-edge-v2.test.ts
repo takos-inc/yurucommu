@@ -168,6 +168,27 @@ const CORE_SCHEMA_RELEASES = {
       ],
     ],
   },
+  "4.3.9": {
+    coreIntegrity:
+      "sha512-O8dp2z8H2oHt2Oe9FSOnSqgR6MH7BxN4zKtYEDNJ5bU86D4lzhoIZd7LrDGi39hx+b3qNyRsaE68Q3g0Z9x0Aw==",
+    apiIntegrity:
+      "sha512-Xx9DcGsSuFI33xptdokKfpi0ybTKOI5JsHDrqBJh2WgynbO9+N9e4OfoKsIH2ekIJ7iqiqJFWIBpZ9Ed/ysNOA==",
+    migrationCount: 43,
+    suffix: [
+      [
+        "migrations/0042_scoped_media_staged_references.sql",
+        "cce73b16d10b071afe37feeb1ab1d7694e9d28cd3a8180372e2e0899bd2a90d6",
+      ],
+      [
+        "migrations/0043_takosumi_oidc_issuer.sql",
+        "ab4b6be5717d869d99b6f54d27486578845db8177740757d3c4706a876fc2223",
+      ],
+      [
+        "migrations/0044_former_recipient_names.sql",
+        "3ebbd26613e0f5fe3a49cd37d8d4860e93de265fffaee58b2093f978341e139f",
+      ],
+    ],
+  },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
   "6d9715dd8f306f2a62e2ab3c0f5c2cf23d95b9931cb0ce9c45fe8310357d1e1d";
@@ -519,7 +540,7 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
           .slice(40)
           .map(({ name, sha256 }) => [name, sha256]),
       ).toEqual(
-        CORE_SCHEMA_RELEASES["4.3.8"].suffix.map(([path, digest]) => [
+        CORE_SCHEMA_RELEASES["4.3.9"].suffix.map(([path, digest]) => [
           path.slice("migrations/".length),
           `sha256:${digest}`,
         ]),
@@ -583,9 +604,9 @@ test("prepareTakoformEdgeV2Publication emits exact Worker/2.0.0 and SQLiteMigrat
     ).toBe("50ea5c8243d36fea1bd2e1ec8fe2754591c6f8ab53ca8c55775cd4ad458e9f30");
     expect(
       checkedInSchema.files.slice(40).map(({ path, sha256 }) => [path, sha256]),
-    ).toEqual(CORE_SCHEMA_RELEASES["4.3.8"].suffix.map((entry) => [...entry]));
+    ).toEqual(CORE_SCHEMA_RELEASES["4.3.9"].suffix.map((entry) => [...entry]));
     expect(schemaManifestBytes.equals(checkedInSchemaBytes)).toBe(
-      coreVersion === "4.3.8",
+      coreVersion === "4.3.9",
     );
     expect(variablesTf).toContain(
       createHash("sha256").update(checkedInSchemaBytes).digest("hex"),

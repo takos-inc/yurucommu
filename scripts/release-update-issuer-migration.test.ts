@@ -45,6 +45,7 @@ describe("historical update issuer migration", () => {
       "4.3.6",
       "4.3.7",
       "4.3.8",
+      "4.3.9",
       "4.4.0",
       "5.0.0",
     ]) {

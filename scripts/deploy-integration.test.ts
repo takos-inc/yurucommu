@@ -94,7 +94,7 @@ test("historical or unpublished Worker identities cannot run the Core/API 4.3.0 
   expect(() => assertIntegrationWorkerSchemaCompatibility("v2.4.1")).toThrow(
     "not qualified for Core/API 4.3.0 schema",
   );
-  expect(() => assertIntegrationWorkerSchemaCompatibility("v2.5.12")).toThrow(
+  expect(() => assertIntegrationWorkerSchemaCompatibility("v2.5.13")).toThrow(
     "not qualified for Core/API 4.3.0 schema",
   );
 });
