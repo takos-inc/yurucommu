@@ -166,6 +166,14 @@ export function createYurucommuWorkerEntry<
       // mints the actor ids from it.
       const bindings = wrapYurucommuWorkerBindings(env);
       const schemaReady = bundledSchema.ensure(env);
+      // Other requests wait for the same preparation. The runtime drops the
+      // work of a client that disconnects, and it would never settle then.
+      ctx.waitUntil(
+        schemaReady.then(
+          () => {},
+          () => {},
+        ),
+      );
       try {
         await schemaReady;
       } catch (error) {

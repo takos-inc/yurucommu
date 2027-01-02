@@ -236,18 +236,20 @@ export function ProfileSummary(props: ProfileSummaryProps) {
           </dl>
         </Show>
 
-        {/* Join Date */}
-        <div class="flex items-center gap-1 text-neutral-500 text-sm mb-3">
-          <CalendarIcon />
-          <span>
-            {props
-              .t("profile.joined")
-              .replace(
-                "{date}",
-                formatMonthYear(props.profile.created_at, props.language()),
-              )}
-          </span>
-        </div>
+        {/* Join date. A profile of another server has none. */}
+        <Show
+          when={
+            props.profile.created_at &&
+            formatMonthYear(props.profile.created_at, props.language())
+          }
+        >
+          {(date) => (
+            <div class="flex items-center gap-1 text-neutral-500 text-sm mb-3">
+              <CalendarIcon />
+              <span>{props.t("profile.joined").replace("{date}", date())}</span>
+            </div>
+          )}
+        </Show>
 
         {/* Your observation scope (own profile only) */}
         <Show when={props.isOwnProfile}>

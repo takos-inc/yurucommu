@@ -34,6 +34,11 @@ const takoformModuleSource = await readFile(
   "utf8",
 );
 
+const requestContext = {
+  waitUntil: () => undefined,
+  passThroughOnException: () => undefined,
+};
+
 describe("generated worker entry", () => {
   test("keeps the default entry on the published non-Actor contract", () => {
     expect(runtimeSource).toContain('from "@takosjp/yurucommu-core/server";');
@@ -1070,7 +1075,7 @@ describe("public origin per lane", () => {
         YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
         YURUCOMMU_RUNTIME_LANE: "portable",
       },
-      {},
+      requestContext,
     );
 
     expect(await health(response)).not.toContain("APP_URL");
@@ -1098,7 +1103,7 @@ describe("public origin per lane", () => {
         YURUCOMMU_RUNTIME_LANE: "portable",
         YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
       },
-      {},
+      requestContext,
     );
 
     expect(kv.writes).toEqual([]);
@@ -1122,7 +1127,7 @@ describe("public origin per lane", () => {
         await worker.fetch(
           new Request("https://workers-dev.example.test/healthz"),
           bindings,
-          {},
+          requestContext,
         ),
       ),
     ).not.toContain("APP_URL");
@@ -1131,7 +1136,7 @@ describe("public origin per lane", () => {
       await worker.fetch(
         new Request("https://workers-dev.example.test/.well-known/yurucommu"),
         bindings,
-        {},
+        requestContext,
       )
     ).json()) as { server: { canonicalOrigin: string } };
     expect(discovery.server.canonicalOrigin).toBe(
@@ -1154,7 +1159,7 @@ describe("public origin per lane", () => {
         KV: kv,
         YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
       },
-      {},
+      requestContext,
     );
 
     expect(await health(response)).not.toContain("APP_URL");
@@ -1177,7 +1182,7 @@ describe("public origin per lane", () => {
         KV: kv,
         YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
       },
-      {},
+      requestContext,
     );
 
     expect(await health(response)).toContain("APP_URL");
@@ -1208,7 +1213,7 @@ describe("public origin per lane", () => {
           YURUCOMMU_RUNTIME_LANE: "portable",
           YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
         },
-        {},
+        requestContext,
       ),
     ).rejects.toBeInstanceOf(PublicOriginError);
   });
@@ -1224,7 +1229,7 @@ describe("public origin per lane", () => {
         YURUCOMMU_RUNTIME_LANE: "portable",
         YURUCOMMU_SESSION_HASH_SALT: "synthetic-test-session-salt",
       },
-      {},
+      requestContext,
     );
     resetObservedPublicOrigin();
 
@@ -1241,7 +1246,7 @@ describe("public origin per lane", () => {
           DELIVERY_QUEUE_NAME: "yurucommu-delivery",
           DELIVERY_DLQ_NAME: "yurucommu-delivery-dlq",
         },
-        {},
+        requestContext,
       ),
     ).rejects.toThrow(/queue identity/i);
     expect(kv.read(CANONICAL_ORIGIN_KV_KEY)).toBe(
@@ -1334,7 +1339,7 @@ describe("embedded asset lookup", () => {
         const response = await fetch(
           new Request(`${origin}/${name}`, { headers: { accept } }),
           env(),
-          {},
+          requestContext,
         );
         // Extensionless and not an asset: the SPA shell, like any client route.
         expect(response.status, `/${name} (${accept})`).toBe(200);
@@ -1347,7 +1352,7 @@ describe("embedded asset lookup", () => {
       const withExtension = await fetch(
         new Request(`${origin}/${name}.js`),
         env(),
-        {},
+        requestContext,
       );
       expect(withExtension.status, `/${name}.js`).toBe(404);
     }
@@ -1358,7 +1363,7 @@ describe("embedded asset lookup", () => {
     const response = await fetch(
       new Request(`${origin}/icons/app.svg`),
       env(),
-      {},
+      requestContext,
     );
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/svg+xml");
@@ -1370,7 +1375,7 @@ describe("embedded asset lookup", () => {
     const icon = await fetch(
       new Request(`${origin}/icons%2Fapp.svg`, { method: "HEAD" }),
       env(),
-      {},
+      requestContext,
     );
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toBe("image/svg+xml");
@@ -1383,7 +1388,7 @@ describe("embedded asset lookup", () => {
         headers: { accept: "text/html" },
       }),
       env(),
-      {},
+      requestContext,
     );
     expect(navigation.status).toBe(200);
     expect(navigation.headers.get("content-type")).toBe(
@@ -1411,7 +1416,7 @@ describe("embedded asset lookup", () => {
           },
         },
       },
-      {},
+      requestContext,
     );
     expect(paths).toEqual(["/icons/app.svg"]);
     expect(response.status).toBe(200);
@@ -1497,7 +1502,7 @@ describe("embedded asset lookup", () => {
     const mainRes = await fetch(
       new Request(`${origin}/`, { headers: { accept: "text/html" } }),
       workerEnv,
-      {},
+      requestContext,
     );
     expect(mainRes.status).toBe(200);
     expect(mainRes.headers.get("permissions-policy")).toBe(
@@ -1509,7 +1514,7 @@ describe("embedded asset lookup", () => {
     const htmlRes = await fetch(
       new Request(`${origin}/hosted/sub1/demo/index.html`),
       workerEnv,
-      {},
+      requestContext,
     );
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get("permissions-policy")).toBe(
@@ -1533,7 +1538,7 @@ describe("embedded asset lookup", () => {
       const res = await fetch(
         new Request(`${origin}${hostedPath}`),
         workerEnv,
-        {},
+        requestContext,
       );
       expect(res.headers.get("permissions-policy"), hostedPath).toBe(
         expectedHostedPermissions,
@@ -1552,7 +1557,7 @@ describe("embedded asset lookup", () => {
         headers: { accept: "text/html" },
       }),
       workerEnv,
-      {},
+      requestContext,
     );
     expect(ordinaryRoute.status).toBe(200);
     expect(ordinaryRoute.headers.get("permissions-policy")).toBe(

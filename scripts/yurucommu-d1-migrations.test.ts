@@ -488,12 +488,15 @@ describe("generated entry", () => {
     const { default: worker } = await loadEntry(bundled, "apply");
     const db = freshDatabase();
     const { adapter } = sqliteD1(db);
+    const kept: Promise<unknown>[] = [];
     const response = await worker.fetch(
       new Request("https://yurucommu.example.test/healthz"),
       env(adapter, { [APPLY_BUNDLED_MIGRATIONS_VAR]: "true" }),
-      ctx,
+      { ...ctx, waitUntil: (work: Promise<unknown>) => void kept.push(work) },
     );
     expect(response.status).not.toBe(503);
+    // Other requests wait for it, so it must outlive a client that leaves.
+    expect(kept.length).toBeGreaterThanOrEqual(1);
     expect(ledger(db)).toEqual(bundled.map((entry) => entry.name));
   });
 
