@@ -191,7 +191,7 @@ const CORE_SCHEMA_RELEASES = {
   },
 } as const;
 const CHECKED_IN_SCHEMA_MANIFEST_SHA256 =
-  "6d9715dd8f306f2a62e2ab3c0f5c2cf23d95b9931cb0ce9c45fe8310357d1e1d";
+  "c7e5e5d2730aa022f8e6da2ee14d795d584d3dcf39f75fd89183df172d1b33f8";
 
 const publishedWorker = JSON.parse(
   await readFile(new URL("worker-manifest.json", edgeArtifactDir), "utf8"),
